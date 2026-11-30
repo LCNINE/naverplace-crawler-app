@@ -40,7 +40,7 @@ pnpm dist:win        # → dist/*.exe (nsis + portable, x64)
 pnpm dist:linux      # → dist/*.AppImage, dist/*.deb (x64)
 ```
 
-배포 빌드에는 Playwright 브라우저가 `extraResources`로 함께 패키징됩니다.
+Playwright 브라우저(약 150MB)는 번들하지 않고 첫 크롤링 때 자동으로 내려받습니다.
 
 ## 릴리즈 / 자동 업데이트
 
@@ -79,7 +79,7 @@ publish 완료 후, 실행 중인 모든 클라이언트 앱은 5초 ~ 6시간 �
 ### 코드 사이닝 메모
 
 - **Windows (NSIS) / Linux (AppImage)**: 코드 사이닝 없이도 자동 다운로드 + 설치 동작
-- **macOS**: 정식 자동 설치는 Apple Developer ID로 사이닝 + Notarize된 빌드여야 가능. 미서명 빌드의 경우 업데이트 *알림*까지는 표시되지만 자동 설치는 차단됩니다 — 사용자가 새 릴리즈를 수동으로 받아 설치해야 함
+- **macOS**: 정식 자동 설치는 Apple Developer ID로 사이닝 + Notarize된 빌드여야 가능. 이 앱은 ad-hoc 서명만 하므로 새 버전 *알림*만 띄우고, 사용자가 dmg를 받아 직접 교체합니다
 
 ## Supabase 준비
 
@@ -136,13 +136,14 @@ $$;
 
 ### macOS — "확인되지 않은 개발자" 차단
 
-미서명 빌드라 처음 실행할 때 Gatekeeper가 차단합니다.
+맥미니·맥북 M 시리즈는 `arm64.dmg`, 인텔 맥은 `arm64`가 없는 dmg를 받아 응용 프로그램에 넣습니다.
+Apple 공증이 없어 처음 실행할 때 Gatekeeper가 차단하므로, 설치·교체 때마다 한 번 실행합니다.
 
 ```bash
 xattr -cr "/Applications/NaverPlace Crawler.app"
 ```
 
-또는 우클릭 → 열기 → 확인.
+또는 시스템 설정 → 개인정보 보호 및 보안 → "그래도 열기".
 
 ### Windows — SmartScreen 차단
 

@@ -4,6 +4,7 @@ directories:
   output: dist
   buildResources: resources
 asar: true
+afterPack: scripts/adhoc-sign.cjs
 publish:
   - provider: github
     owner: LCNINE
@@ -21,6 +22,7 @@ files:
 # (인스톨러 ~300MB → ~50MB로 축소, 첫 실행 시 ~150MB 다운로드. ensureChromium in src/main/crawler/core/browser.ts 참조)
 mac:
   category: public.app-category.developer-tools
+  identity: null
   hardenedRuntime: false
   gatekeeperAssess: false
   target:

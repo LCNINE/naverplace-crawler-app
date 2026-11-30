@@ -30,30 +30,35 @@ function findChromiumExecutable(browsersRoot: string): string | undefined {
   if (!chromiumDir) return undefined;
 
   const versionedDir = join(browsersRoot, chromiumDir);
-  let exe: string;
-  switch (process.platform) {
-    case "win32":
-      exe = join(versionedDir, "chrome-win64", "chrome.exe");
-      if (!existsSync(exe)) {
-        const alt = join(versionedDir, "chrome-win", "chrome.exe");
-        if (existsSync(alt)) exe = alt;
-      }
-      break;
-    case "darwin":
-      exe = join(
-        versionedDir,
-        "chrome-mac",
-        "Chromium.app",
-        "Contents",
-        "MacOS",
-        "Chromium"
-      );
-      break;
-    default:
-      exe = join(versionedDir, "chrome-linux", "chrome");
-  }
+  // Playwright 버전과 CPU 에 따라 폴더 구조가 다르다
+  const macApps = [
+    ["Google Chrome for Testing.app", "Google Chrome for Testing"],
+    ["Chromium.app", "Chromium"],
+  ];
+  const candidates: string[][] =
+    process.platform === "win32"
+      ? [
+          ["chrome-win64", "chrome.exe"],
+          ["chrome-win", "chrome.exe"],
+        ]
+      : process.platform === "darwin"
+        ? [`chrome-mac-${process.arch}`, "chrome-mac"].flatMap((dir) =>
+            macApps.map(([bundle, bin]) => [
+              dir,
+              bundle,
+              "Contents",
+              "MacOS",
+              bin,
+            ])
+          )
+        : [
+            ["chrome-linux64", "chrome"],
+            ["chrome-linux", "chrome"],
+          ];
 
-  return existsSync(exe) ? exe : undefined;
+  return candidates
+    .map((parts) => join(versionedDir, ...parts))
+    .find((exe) => existsSync(exe));
 }
 
 /**

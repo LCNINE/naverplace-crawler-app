@@ -21,6 +21,7 @@ if (app.isPackaged) {
 
 // 메인 윈도우 핸들
 let mainWindow: BrowserWindow | null = null;
+let quitting = false;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -43,6 +44,14 @@ function createWindow() {
     mainWindow?.show();
   });
 
+  // macOS 는 창을 닫아도 앱이 살아 있으므로 숨겼다가 Dock 클릭 때 다시 보여 준다
+  mainWindow.on("close", (event) => {
+    if (process.platform !== "darwin" || quitting) return;
+
+    event.preventDefault();
+    mainWindow?.hide();
+  });
+
   // 외부 링크는 시스템 브라우저로
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -63,7 +72,7 @@ function createWindow() {
 app.whenReady().then(() => {
   createWindow();
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    mainWindow?.show();
   });
 });
 
@@ -71,7 +80,6 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-let quitting = false;
 app.on("before-quit", async (event) => {
   if (quitting) return;
   event.preventDefault();

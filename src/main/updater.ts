@@ -1,4 +1,4 @@
-import { app, dialog, BrowserWindow } from "electron";
+import { app, dialog, shell, BrowserWindow } from "electron";
 import electronUpdater from "electron-updater";
 
 const { autoUpdater } = electronUpdater;
@@ -11,6 +11,13 @@ export type UpdateStatus =
   | { type: "downloaded"; version: string }
   | { type: "error"; message: string };
 
+const RELEASES_URL =
+  "https://github.com/LCNINE/naverplace-crawler-app/releases/latest";
+
+// 미서명 macOS 앱은 자동 설치가 거부되므로 알림만 띄운다
+const NOTIFY_ONLY = process.platform === "darwin";
+
+let notifiedVersion: string | null = null;
 let initialized = false;
 let lastStatus: UpdateStatus | null = null;
 
@@ -33,7 +40,7 @@ export function initAutoUpdater(mainWindow: BrowserWindow): void {
     return;
   }
 
-  autoUpdater.autoDownload = true;
+  autoUpdater.autoDownload = !NOTIFY_ONLY;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowDowngrade = false;
 
@@ -41,8 +48,22 @@ export function initAutoUpdater(mainWindow: BrowserWindow): void {
     send(mainWindow, { type: "checking" });
   });
 
-  autoUpdater.on("update-available", (info) => {
+  autoUpdater.on("update-available", async (info) => {
     send(mainWindow, { type: "available", version: info.version });
+
+    if (!NOTIFY_ONLY || notifiedVersion === info.version) return;
+
+    notifiedVersion = info.version;
+    const result = await dialog.showMessageBox({
+      type: "info",
+      buttons: ["다운로드 페이지 열기", "나중에"],
+      defaultId: 0,
+      cancelId: 1,
+      title: "새 버전",
+      message: `v${info.version} 버전이 나왔습니다.`,
+      detail: "새 dmg 파일을 받아 앱을 교체해 주세요.",
+    });
+    if (result.response === 0) shell.openExternal(RELEASES_URL);
   });
 
   autoUpdater.on("update-not-available", (info) => {
