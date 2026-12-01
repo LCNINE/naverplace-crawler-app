@@ -4,6 +4,8 @@ import { chromium, type Browser } from "playwright";
 import { CrawlSession } from "../src/main/crawler/runner.js";
 import { Pacer } from "../src/main/crawler/core/pacer.js";
 import { matchesCategory, splitKeywords } from "../src/main/crawler/utils/category-match.js";
+import { regionFromAddress } from "../src/main/crawler/extractors/region.js";
+import { PlaceIndex } from "../src/main/crawler/naver/place-index.js";
 import { installFakeNaver, type FakeOptions, type FakeShop } from "./fake-naver.js";
 
 const debug = process.env.DEBUG_CRAWL === "1";
@@ -18,9 +20,13 @@ before(async () => {
 after(() => browser.close());
 
 const shops = (from: number, n: number): FakeShop[] =>
-  Array.from({ length: n }, (_, i) => ({ id: String(1000 + from + i), name: `매장${from + i}`, category: "반영구화장" }));
+  Array.from({ length: n }, (_, i) => ({ id: String(10001000 + from + i), name: `매장${from + i}`, category: "반영구화장" }));
 
-async function crawl(fake: FakeOptions, keyword = "반영구") {
+async function crawl(
+  fake: FakeOptions,
+  keyword = "반영구",
+  run = (s: CrawlSession): Promise<void> => s.start()
+) {
   const rows: any[] = [];
   const finished: any[] = [];
   const abort = new AbortController();
@@ -45,7 +51,7 @@ async function crawl(fake: FakeOptions, keyword = "반영구") {
     newPage: () => ctx.newPage(),
     close: async () => void (await ctx?.close().catch(() => {})),
   };
-  const error = await session.start().then(() => null, (e) => e as Error);
+  const error = await run(session).then(() => null, (e) => e as Error);
   return { rows, finished, clicks, error };
 }
 
@@ -63,7 +69,8 @@ test("2페이지에서 목록이 1페이지로 튀어도 중복·섞임 없이 �
     [...page1, ...page2].map((s) => [s.name, s.id])
   );
   assert.equal(rows[0].payload.category_main, "반영구화장");
-  assert.equal(rows[0].payload.address, "서울 강남구 테스트로 1000");
+  assert.equal(rows[0].payload.district, "강남구");
+  assert.equal(rows[0].payload.address, "서울 강남구 테스트로 10001000");
 });
 
 test("검색어를 나눠 찾고 겹치는 매장은 한 번만, 광고·다른 업종은 열지 않는다", { timeout: 120_000 }, async () => {
@@ -94,8 +101,47 @@ test("상세를 많이 못 열면 completed 로 끝내지 않는다", { timeout:
     results: () => [list],
     dead: new Set(["매장1", "매장3"]),
   });
-  assert.deepEqual(rows.map((r) => r.placeId), ["1000", "1002", "1004", "1005"]);
+  assert.deepEqual(rows.map((r) => r.placeId), ["10001000", "10001002", "10001004", "10001005"]);
   assert.equal(finished[0].status, "assert_failed");
+});
+
+test("다른 동에서 저장한 매장은 열지 않고, 이름만 같은 다른 매장은 연다", { timeout: 120_000 }, async () => {
+  const [a, b, c] = shops(0, 3);
+  const twin = { ...a, id: "10007777" };
+  const { rows, clicks, finished, error } = await crawl(
+    { results: (q) => (q.includes("삼성동") ? [[a, b]] : q.includes("역삼동") ? [[b, c]] : [[twin]]) },
+    "반영구",
+    async (session) => {
+      const s = session as any;
+      await s.browser.launch();
+      await s.recreatePage();
+      for (const dong of ["삼성동", "역삼동", "청담동"])
+        await s.processOne({ city: "서울", district: "강남구", dong });
+      await session.dispose();
+    }
+  );
+  assert.equal(error, null);
+  assert.deepEqual(clicks, [a.id, b.id, c.id, twin.id]);
+  assert.equal(rows.length, 4);
+  assert.ok(finished.every((f) => f.status === "completed"));
+});
+
+test("목록 데이터에서 이름이 겹치면 place_id 를 단정하지 않는다", () => {
+  const index = new PlaceIndex();
+  index.add([{ data: { items: [{ id: "12345", name: "<b>수노아</b>" }, { id: 67890, name: "보뉴" }] } }]);
+  assert.equal(index.idFor("수노아"), "12345");
+  index.add({ id: "99999", name: "수노아" });
+  assert.equal(index.idFor("수노아"), undefined);
+  assert.equal(index.idFor("보뉴"), "67890");
+});
+
+test("주소에서 시·구를 읽는다", () => {
+  assert.deepEqual(regionFromAddress("서울 광진구 뚝섬로36길 49"), { city: "서울", district: "광진구" });
+  assert.deepEqual(regionFromAddress("경기 성남시 분당구 판교로 1"), { city: "경기", district: "성남시" });
+  assert.deepEqual(regionFromAddress("전남광주 광산구 마항1길 1"), { city: "광주", district: "광산구" });
+  assert.deepEqual(regionFromAddress("강원특별자치 동해시 임항로 1"), { city: "강원", district: "동해시" });
+  assert.deepEqual(regionFromAddress("세종 가름로 253"), { city: "세종", district: "세종시" });
+  assert.equal(regionFromAddress(""), undefined);
 });
 
 test("시간당 한도", () => {

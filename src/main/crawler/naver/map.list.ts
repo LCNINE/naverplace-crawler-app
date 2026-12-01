@@ -267,3 +267,19 @@ export async function goToSpecificPage(
   }
   return current === targetPage;
 }
+
+/** 목록 프레임이 처음에 담아 온 데이터. 없으면 빈 배열. */
+export async function readListState(page: Page, log: Logger): Promise<unknown[]> {
+  const frame = await waitForSearchFrame(page, log);
+  if (!frame) return [];
+  return frame
+    .evaluate(() => {
+      const state = (window as { __APOLLO_STATE__?: Record<string, unknown> })
+        .__APOLLO_STATE__;
+      return Object.values(state ?? {}).flatMap((v) => {
+        const { id, name } = (v ?? {}) as { id?: unknown; name?: unknown };
+        return typeof name === "string" && id ? [{ id: String(id), name }] : [];
+      });
+    })
+    .catch(() => []);
+}

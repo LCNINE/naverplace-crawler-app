@@ -56,6 +56,7 @@ export async function installFakeNaver(ctx: BrowserContext, opts: FakeOptions) {
       if (pages.length === 0) return send("<p>검색 결과가 없습니다</p>");
       return send(`<div id="_pcmap_list_scroll_container" style="height:300px;overflow:auto"><ul></ul></div><div class="zRM9F"></div><script>
         const pages = ${JSON.stringify(pages)}, reset = ${JSON.stringify([...(opts.resetAfter ?? [])])}, dead = ${JSON.stringify([...(opts.dead ?? [])])};
+        window.__APOLLO_STATE__ = Object.fromEntries(pages[0].map((s) => ['PlaceSummary:' + s.id, { id: s.id, name: s.name }]));
         let cur = 0, shown = 0;
         const ul = document.querySelector('ul'), box = ul.parentElement, pg = document.querySelector('.zRM9F');
         const more = () => {

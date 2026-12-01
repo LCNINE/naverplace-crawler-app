@@ -1,6 +1,7 @@
 import type { Page } from "playwright";
 import { Logger } from "../logging/logger.js";
 import { entryFrame } from "../utils/selectors.js";
+import { regionFromAddress } from "../extractors/region.js";
 import { placeIdFromUrl } from "./place-identity.js";
 import {
   extractDongFromAddress,
@@ -730,6 +731,10 @@ export async function extractDetail(
     );
   }
 
+  const region = regionFromAddress(address) ?? {
+    city: ctx.city,
+    district: ctx.district,
+  };
   const instagramUsername = extractInstagramUsername(links);
 
   const info: ScrapedPlaceInfo = {
@@ -739,8 +744,8 @@ export async function extractDetail(
     phone: phone || undefined,
     business_hours: business_hours || undefined,
     links: links.length > 0 ? links.join(";") : undefined,
-    city: ctx.city,
-    district: ctx.district,
+    city: region.city,
+    district: region.district,
     dong: dongFromAddress || ctx.dong,
     image: image || undefined,
     category_main:

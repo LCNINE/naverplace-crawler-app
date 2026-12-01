@@ -7,10 +7,12 @@ import {
   goToNextPage,
   goToSpecificPage,
   getCurrentPageNumber,
+  readListState,
   type ListItem,
 } from "./naver/map.list.js";
 import { extractDetail } from "./naver/map.detail.js";
 import { awaitFreshPlace, placeIdFromUrl } from "./naver/place-identity.js";
+import { PlaceIndex } from "./naver/place-index.js";
 import { Pacer, type PacerOptions } from "./core/pacer.js";
 import { sleepUntilAborted, withDeadline } from "./utils/deadline.js";
 import { matchesCategory, splitKeywords } from "./utils/category-match.js";
@@ -159,6 +161,9 @@ export class CrawlSession {
   private readonly pacer: Pacer;
   /** 네이버가 429/403 으로 거절했는지 */
   private rejectedByServer = false;
+  private readonly listIndex = new PlaceIndex();
+  /** completed 로 끝난 동에서 저장한 매장. 실패한 동은 canonical 에서 빠지므로 넣지 않는다. */
+  private readonly savedPlaceIds = new Set<string>();
   private processed = 0;
   private currentCity = "";
   private currentDistrict = "";
@@ -232,6 +237,15 @@ export class CrawlSession {
       if (res.status() === 429 || (isDocument && res.status() === 403)) {
         this.rejectedByServer = true;
         this.opts.logger.warn(`🚫 네이버 응답 ${res.status()}`);
+      }
+      if (
+        ["fetch", "xhr"].includes(res.request().resourceType()) &&
+        new URL(res.url()).hostname.endsWith("place.naver.com")
+      ) {
+        res.json().then(
+          (json) => this.listIndex.add(json),
+          () => undefined
+        );
       }
     });
   }
@@ -395,6 +409,7 @@ export class CrawlSession {
         this.consecutiveStructureBroken = 0;
         this.consecutiveSaveFailures = 0;
         this.alertedEmptyDongs = false;
+        this.savedPlaceIds.clear();
       }
 
       logger.info(
@@ -637,6 +652,8 @@ export class CrawlSession {
     let saved = 0; // raw insert 성공 건수
     let attempted = 0;
     let failed = 0;
+    let known = 0; // 이 세션의 다른 동에서 이미 저장해 열지 않은 매장
+    this.listIndex.clear();
     const seenPlaceIds = new Set<string>();
     // 검색어가 여러 개면 같은 매장이 겹쳐 나온다
     const doneNames = new Set<string>();
@@ -691,6 +708,7 @@ export class CrawlSession {
             break;
           }
 
+          this.listIndex.add(await readListState(this.page!, logger));
           const todo = items.filter((item) => {
             if (doneNames.has(item.name)) return false;
             if (matchesCategory(this.keywords, item.category, this.opts.extraCategoryKeywords))
@@ -705,6 +723,13 @@ export class CrawlSession {
             if (this.stopped) break;
             this.currentListIndex = item.index;
             doneNames.add(item.name);
+
+            const listedId = this.listIndex.idFor(item.name);
+            if (listedId && this.savedPlaceIds.has(listedId)) {
+              known += 1;
+              logger.info(`⏩ 다른 동에서 저장한 매장 skip: ${item.name} (${listedId})`);
+              continue;
+            }
 
             await this.pacer.beforePlace();
             if (this.stopped) break;
@@ -795,7 +820,7 @@ export class CrawlSession {
         throw new StructureAssertError(`item_failures ${failed}/${attempted}`);
 
       const savedInThisDong = this.processed - processedAtStart;
-      if (savedInThisDong === 0) {
+      if (savedInThisDong === 0 && known === 0) {
         this.consecutiveEmptyDongs += 1;
         logger.warn(
           `🪹 ${city} ${district} ${dong}에서 저장 0건 (연속 빈 동 ${this.consecutiveEmptyDongs})`
@@ -830,23 +855,24 @@ export class CrawlSession {
       logger.info(
         this.stopped
           ? `🛑 중지됨 (${city} ${district} ${dong} page=${this.currentPage}, idx=${this.currentListIndex})`
-          : `✅ ${city} ${district} ${dong} 완료 (이 동에서 ${savedInThisDong}건, 누적 ${this.processed}건)`
+          : `✅ ${city} ${district} ${dong} 완료 (이 동에서 ${savedInThisDong}건, 다른 동에서 저장해 건너뜀 ${known}건, 누적 ${this.processed}건)`
       );
 
       // run 정상 종료
       if (runStarted) {
-        await rawRepo
-          .finishRun(runId, {
+        try {
+          await rawRepo.finishRun(runId, {
             status: this.stopped ? "aborted" : "completed",
             collectedCount: collected,
             savedCount: saved,
-          })
-          .catch((e) =>
-            logger.warn(
-              `finishRun(completed) 실패: ${e instanceof Error ? e.message : String(e)}`
-            )
+          });
+          if (!this.stopped)
+            for (const id of seenPlaceIds) this.savedPlaceIds.add(id);
+        } catch (e) {
+          logger.warn(
+            `finishRun(completed) 실패: ${e instanceof Error ? e.message : String(e)}`
           );
-
+        }
       }
       recorder?.finalizeSuccess({ city, district, dong, collected, saved });
     } catch (err) {
