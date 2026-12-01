@@ -68,6 +68,11 @@ export interface RawCrawlRepo {
   startRun(meta: RunMeta): Promise<string>;
   /** raw_places append-only insert (upsert 아님) */
   insertRaw(rec: RawPlaceRecord): Promise<void>;
+  /** 진행 중인 run 의 카운트만 갱신 */
+  updateCounts(
+    runId: string,
+    counts: { collectedCount: number; savedCount: number }
+  ): Promise<void>;
   /** crawl_runs status/카운트/dump_location 갱신 */
   finishRun(runId: string, summary: RunSummary): Promise<void>;
 }

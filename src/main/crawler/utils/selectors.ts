@@ -1,10 +1,5 @@
 import type { FrameLocator, Page, Frame } from "playwright";
 
-export function searchFrame(page: Page) {
-  // 검색 결과가 들어오는 우측 프레임(지도 v3 기준)
-  return page.frameLocator('iframe#searchIframe, iframe[id*="searchIframe"]');
-}
-
 export function entryFrame(page: Page) {
   // 상세 보기가 들어오는 프레임
   return page.frameLocator('iframe#entryIframe, iframe[id*="entryIframe"]');
@@ -19,6 +14,21 @@ function isLikelySearchFrame(url: string, title: string): boolean {
   if (isPlaceDomain && url.includes("/list")) return true;
   if (title.includes("Naver Place Search") && isPlaceDomain) return true;
   return false;
+}
+
+/** 검색 결과 프레임이 뜰 때까지 기다린다. 끝내 없으면 frame URL 을 로그에 남기고 null. */
+export async function waitForSearchFrame(
+  page: Page,
+  log: Parameters<typeof findSearchFrameByUrl>[1],
+  timeoutMs = 15_000
+): Promise<Frame | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const frame = await findSearchFrameByUrl(page);
+    if (frame) return frame;
+    await page.waitForTimeout(500);
+  }
+  return findSearchFrameByUrl(page, log);
 }
 
 export async function findSearchFrameByUrl(

@@ -79,8 +79,6 @@ export function registerCrawlerIpc(mainWindow: BrowserWindow) {
             cityIndex: prev.cityIndex,
             districtIndex: prev.districtIndex,
             dongIndex: prev.dongIndex,
-            page: prev.page,
-            listIndex: prev.listIndex,
           }
         : undefined;
 
@@ -97,8 +95,8 @@ export function registerCrawlerIpc(mainWindow: BrowserWindow) {
           : prev?.district ?? "",
       dong:
         parsed.mode === "single" ? parsed.dong! : prev?.dong ?? "",
-      page: resumeFrom?.page ?? 1,
-      listIndex: resumeFrom?.listIndex ?? 0,
+      page: 1,
+      listIndex: 0,
       processed: parsed.resume ? prev?.processed ?? 0 : 0,
       cityIndex: resumeFrom?.cityIndex ?? 0,
       districtIndex: resumeFrom?.districtIndex ?? 0,
@@ -115,6 +113,11 @@ export function registerCrawlerIpc(mainWindow: BrowserWindow) {
       url: secrets.url,
       key: secrets.anonKey,
     });
+    if (activeSessions.size === 0) {
+      await rawRepo
+        .abortStaleRuns(hostname())
+        .catch((e) => logger.warn(e instanceof Error ? e.message : String(e)));
+    }
     // 세션 시작 시 canonical 트리거 정합성 점검 — 야간 reconcile 이 드리프트를 잡았으면 알림.
     void rawRepo
       .getRecentDrift()

@@ -69,7 +69,7 @@ SELECT * FROM extract_latest_places('coin_laundry');           -- 원장에서 �
 
 ## 카테고리 매칭 (어느 가게를 저장할지) — `crawler/utils/category-match.ts`
 
-`matchesCategory(keyword, category, extraKeywords)` — **검색어 + extraCategoryKeywords 로만** 매칭 (자동 별칭 alias 맵은 **제거됨**).
+`matchesCategory(keywords, category, extraKeywords)` — **검색어 + extraCategoryKeywords 로만** 매칭 (자동 별칭 alias 맵은 **제거됨**).
 
 - 가게 카테고리에 검색어가 포함 → 통과 / extraKeywords 중 하나 포함 → 통과 / 카테고리가 비어있으면 통과.
 - 빨래방처럼 **검색어 ≠ 가게 카테고리 표기**(예: "코인세탁소")인 업종은 `extraCategoryKeywords` 필수: 예) `["코인세탁","세탁","셀프"]`.
@@ -80,6 +80,11 @@ SELECT * FROM extract_latest_places('coin_laundry');           -- 원장에서 �
 
 - **`crawler/asserts.ts` `StructureAssertError`** — `collectListItems`가 search iframe을 못 찾거나, 0건인데 "검색결과 없음" 마커도 없으면 **조용히 `[]` 반환하지 않고 throw**. runner가 차단판정 → 재검색(`recoverList`) → 그래도 실패면 run을 `assert_failed`로 기록.
 - **`crawler/logging/run-recorder.ts` `RunRecorder`** — 동 단위로 로그/스크린샷을 메모리에 모으다 run 실패 시 `dataDir|userData/run-dumps/<runId>`로 dump(`FileDumpSink`). 성공 run은 버림.
+- **목록 항목은 순번이 아니라 매장명으로 누른다**(`clickListItem`). 상세는 `awaitFreshPlace` 가 URL 과 entryIframe 의 place_id 가 같고 이전 매장과 다를 때만 추출하고, 추출이 끝난 뒤 한 번 더 확인한다. 2026-11 에 추출 도중 새로고침으로 목록이 1페이지로 돌아가 같은 매장을 3,032번 저장하고 이름과 place_id 가 섞인 사고가 있었다.
+- **목록 페이지가 어긋나면 `ensureListPage` 가 다시 검색해 되돌린다.** 못 돌아가면 `assert_failed`. 실제 페이지 번호에 `currentPage` 를 맞추지 않는다(그게 무한 반복의 원인이었다).
+- **추출 도중 페이지를 새로고침하는 감시자를 두지 않는다.** 멈춤은 `setDefaultTimeout(5초)` 와 `withDeadline` 이 끊는다.
+- **매장 30% 초과가 열리지 않으면 completed 로 끝내지 않는다.** 상세를 연속 5번 못 열면 차단으로 보고 쉰다.
+- **이어하기는 동 단위다.** 중단된 run 은 canonical 에서 빠지므로 그 동은 처음부터 다시 돈다.
 - **전화번호 추출**(`naver/map.detail.ts`): ① 바로 보이는 `.xlx7Q` → ② "전화번호 보기"(`a.BfF3H`, svg를 감싼 a) 클릭 후 `.J7eF_ em`(휴대전화번호) 펼치기 → ③ 없으면 빈값. (무인/안심번호 매장 대응)
 
 ---
@@ -87,16 +92,19 @@ SELECT * FROM extract_latest_places('coin_laundry');           -- 원장에서 �
 ## 운영 (노트북, 프록시 없음)
 
 - **`MAX_SLOTS`** env (기본 1) — 같은 공유기 IP 과부하 방지. 노트북 대수에 **반비례**로 설정.
+- **속도는 `core/pacer.ts` 한 곳이 정한다** — 매장 사이 4~9초, 25~40곳마다 1~2.5분 휴식, 시간당 상한(`PLACES_PER_HOUR`, 기본 180). 동 사이 10~25초.
+- 차단 신호는 429/403 응답, 캡차 프레임, 차단 문구다. 캡차를 풀거나 우회하지 않고 멈춰서 쉰다. 쉬는 동안 브라우저는 닫는다.
+- 검색 광고 카드는 클릭당 과금이라 누르지 않는다.
 - IP 차단 시 **점증 백오프** (`IP_BLOCK_BACKOFF_MIN`, 기본 `30,120,240`분) 후 멈추고 구글챗 보고.
 - 이미지/미디어/폰트 요청 차단(`core/browser.ts`) — 속도↑·대역폭↓·차단위험↓.
 - **진행 상태(progress)는 각 PC 로컬 파일**(`userData/progress.json`) — **컴퓨터 간 공유 안 됨**. 재시작 시 화면에서 "이어서 계속하기"를 체크해야 이어간다. 여러 대로 나눌 땐 지역/업종을 분할(겹치면 같은 동 중복 크롤).
-- 알림: Google Chat webhook(`notifier.ts`) — `blocked_backoff`, `structure_broken`, `save_failures`, `empty_dongs`, **`high_exclusion`**(동 내 place_id 누락 비율 ≥30% = 추출 열화, run 완료 시 `runner.ts`), **`canonical_drift`**(세션 시작 시 야간 reconcile 드리프트 감지, `ipc/crawler.ts`) 등.
+- 알림: Google Chat webhook(`notifier.ts`) — `blocked_backoff`, `structure_broken`, `save_failures`, `empty_dongs`, **`canonical_drift`**(세션 시작 시 야간 reconcile 드리프트 감지, `ipc/crawler.ts`) 등.
 
 ---
 
 ## 빌드 / 실행
 
-- **Electron 앱**(유일 운영): `npm run dev`(개발) · `npm run build`(electron-vite) · `npm run typecheck` · `npm run dist:mac` / `dist:win`(배포)
+- **Electron 앱**(유일 운영): `npm run dev`(개발) · `npm run build`(electron-vite) · `npm run typecheck` · `npm test`(가짜 네이버 페이지로 전체 흐름. 로컬 크롬을 쓰려면 `TEST_CHROME_CHANNEL=chrome`) · `npm run dist:mac` / `dist:win`(배포)
 - ~~서버~~: `server/`는 **삭제됨**(2026-06-01, 데이터센터 IP 차단 위험). Railway 운영 폐지 — 아직 Railway에 떠 있으면 **서비스 중지** 필요.
 - ~~웹 대시보드~~: `web/`는 **삭제됨**(server 전용 대시보드라 함께 폐지). canonical 추출은 `canonical_places`/뷰 또는 `extract_latest_places()` SQL로.
 

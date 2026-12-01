@@ -1,6 +1,7 @@
 import type { Page } from "playwright";
 import { Logger } from "../logging/logger.js";
 import { entryFrame } from "../utils/selectors.js";
+import { placeIdFromUrl } from "./place-identity.js";
 import {
   extractDongFromAddress,
   extractInstagramUsername,
@@ -17,6 +18,10 @@ export async function extractDetail(
     pageNo: number;
     listIndex: number;
     shopName: string;
+    /** 목록 카드에서 읽은 업종. 상세에서 못 읽었을 때 쓴다. */
+    category?: string;
+    /** 이 매장으로 확인된 place_id (awaitFreshPlace 결과) */
+    placeId: string;
     /**
      * 대표메뉴 수집 여부. 기본 true.
      * false면 메뉴 탭 이동/메뉴 수집 루프를 모두 skip해 가게당 5~10초 절약.
@@ -106,9 +111,9 @@ export async function extractDetail(
   // 주요 요소가 렌더링될 때까지 추가 대기
   try {
     await f
-      .locator("span.GHAhO, span.lnJFt, img#business_1, img[alt='업체']")
+      .locator("#_title, .O8qbU, .place_section")
       .first()
-      .waitFor({ timeout: 10000 });
+      .waitFor({ state: "attached", timeout: 8000 });
   } catch (e) {
     log.debug(
       `Key selectors not found within timeout: ${e instanceof Error ? e.message : String(e)
@@ -116,41 +121,9 @@ export async function extractDetail(
     );
   }
 
-  // lash_scraper_seoul.js와 동일한 로직: 이미 수집된 shopName 사용
-  // (스크롤 작업에서 span.YwYLL로 확실하게 수집했으므로 iframe에서 다시 추출할 필요 없음)
-  let shop_name = "";
-  try {
-    const nameElement = await f.locator("span.GHAhO").first();
-    if ((await nameElement.count()) > 0) {
-      shop_name = normalizeText(await nameElement.textContent());
-      log.info(`✅ Shop name extracted from entryIframe: "${shop_name}"`);
-    } else {
-      // GHAhO 클래스가 없으면 다른 선택자 시도
-      const fallbackName = await f
-        .locator("h1.place_bluelink, h1.header, .place_bluelink.tit")
-        .first()
-        .textContent()
-        .catch(() => "");
+  // 이름으로 눌러 열었고 place_id 로 확인했으므로 목록 이름이 이 매장의 이름이다
+  const shop_name = normalizeText(ctx.shopName);
 
-      if (fallbackName) {
-        shop_name = normalizeText(fallbackName);
-        log.info(
-          `✅ Shop name extracted from fallback selector: "${shop_name}"`
-        );
-      } else {
-        // 모든 방법이 실패하면 컨텍스트의 이름 사용 (경고와 함께)
-        shop_name = normalizeText(ctx.shopName);
-        log.warn(`⚠️ Using fallback shop name from context: "${shop_name}"`);
-      }
-    }
-  } catch (error) {
-    log.warn(
-      `⚠️ Failed to extract shop name from entryIframe: ${error instanceof Error ? error.message : String(error)
-      }`
-    );
-    shop_name = normalizeText(ctx.shopName);
-    log.info(`✅ Using shop name from context as fallback: "${shop_name}"`);
-  }
   const addressCandidates = (
     await f
       .locator(
@@ -173,7 +146,9 @@ export async function extractDetail(
   // 주소 드롭다운이 닫혀 있으면 클릭해서 지번 노출
   try {
     const addressToggle = f
-      .locator("a.PkgBl, button.PkgBl, .PkgBl[role='button']")
+      .locator(
+        "a.PkgBl, button.PkgBl, .PkgBl[role='button'], .O8qbU.tQY7D a[aria-expanded='false']"
+      )
       .first();
     if ((await addressToggle.count()) > 0) {
       await addressToggle.click();
@@ -208,7 +183,7 @@ export async function extractDetail(
         const clean = (text?: string | null) =>
           (text ?? "").replace(/\s+/g, " ").trim();
         const label = Array.from(
-          document.querySelectorAll("span.TjXg1")
+          document.querySelectorAll("span, em, strong, dt")
         ).find((node) => clean(node.textContent) === "지번");
         if (!label) return "";
         const container = label.closest("div");
@@ -297,7 +272,7 @@ export async function extractDetail(
     await f
       .locator(".O8qbU.pSavy")
       .first()
-      .textContent()
+      .textContent({ timeout: 1500 })
       .catch(() => "")
   );
 
@@ -314,14 +289,14 @@ export async function extractDetail(
 
   // 대표 이미지 추출 (locator 우선)
   let image = "";
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     const imgLocator = f
       .locator(
         "a.place_thumb img#business_1, img#business_1, img[alt='업체'], img.K0PDV._div"
       )
       .first();
     try {
-      await imgLocator.waitFor({ timeout: 5000 });
+      await imgLocator.waitFor({ state: "attached", timeout: 2000 });
       const src = await imgLocator.getAttribute("src");
       const dataSrc = await imgLocator.getAttribute("data-src");
       image = normalizeText(src || dataSrc || "");
@@ -395,7 +370,7 @@ export async function extractDetail(
     await f
       .locator("#_title span.lnJFt, #_title span[class*='category']")
       .first()
-      .textContent()
+      .textContent({ timeout: 1000 })
       .catch(() => "")
   );
 
@@ -747,66 +722,19 @@ export async function extractDetail(
     await page.waitForTimeout(1200);
   }
 
-  // URL에서 place_id 추출 (Python 코드 참고)
-  let place_id: string | undefined;
-  try {
-    // 현재 페이지의 URL 가져오기
-    const currentUrl = await page.url();
-    log.debug(`Current page URL: ${currentUrl}`);
-
-    // /place/숫자 패턴 찾기
-    let placeIdMatch = currentUrl.match(/\/place\/(\d+)/);
-    if (placeIdMatch) {
-      place_id = placeIdMatch[1];
-      log.info(`✅ Place ID extracted from /place/ pattern: ${place_id}`);
-    } else {
-      // id=숫자 패턴 찾기
-      placeIdMatch = currentUrl.match(/[?&]id=(\d+)/);
-      if (placeIdMatch) {
-        place_id = placeIdMatch[1];
-        log.info(`✅ Place ID extracted from id= pattern: ${place_id}`);
-      } else {
-        log.warn(`⚠️ URL에서 플레이스 ID 패턴을 찾을 수 없음: ${currentUrl.substring(0, 100)}...`);
-      }
-    }
-
-    // 현재 URL에서 찾지 못한 경우, 모든 iframe의 URL도 확인
-    if (!place_id) {
-      const frames = page.frames();
-      for (const frame of frames) {
-        try {
-          const frameUrl = frame.url();
-          log.debug(`Checking frame URL: ${frameUrl}`);
-
-          // /place/숫자 패턴 찾기
-          placeIdMatch = frameUrl.match(/\/place\/(\d+)/);
-          if (placeIdMatch) {
-            place_id = placeIdMatch[1];
-            log.info(`✅ Place ID extracted from frame URL /place/ pattern: ${place_id}`);
-            break;
-          }
-
-          // id=숫자 패턴 찾기
-          placeIdMatch = frameUrl.match(/[?&]id=(\d+)/);
-          if (placeIdMatch) {
-            place_id = placeIdMatch[1];
-            log.info(`✅ Place ID extracted from frame URL id= pattern: ${place_id}`);
-            break;
-          }
-        } catch (frameError) {
-          continue;
-        }
-      }
-    }
-  } catch (e) {
-    log.warn(`⚠️ URL 추출 실패: ${e instanceof Error ? e.message : String(e)}`);
+  // 추출하는 사이에 다른 매장으로 바뀌었으면 필드가 섞였을 수 있다
+  const placeIdNow = placeIdFromUrl(page.url());
+  if (placeIdNow !== ctx.placeId) {
+    throw new Error(
+      `상세 화면이 추출 도중 바뀜: ${ctx.placeId} → ${placeIdNow ?? "없음"}`
+    );
   }
 
   const instagramUsername = extractInstagramUsername(links);
 
   const info: ScrapedPlaceInfo = {
     shop_name,
-    place_id,
+    place_id: ctx.placeId,
     address: address || undefined,
     phone: phone || undefined,
     business_hours: business_hours || undefined,
@@ -815,7 +743,8 @@ export async function extractDetail(
     district: ctx.district,
     dong: dongFromAddress || ctx.dong,
     image: image || undefined,
-    category_main: categoryMainFromTitle || categories[0] || undefined,
+    category_main:
+      categoryMainFromTitle || categories[0] || ctx.category || undefined,
     category_sub:
       categories.length > 1 ? categories.slice(1).join("/") : undefined,
     main_menu: mainMenu || undefined,

@@ -248,10 +248,13 @@ export default function StartPage() {
       <Field label="검색어">
         <input
           className="input"
-          placeholder="예: 헬스장, 꽃집, 카페"
+          placeholder="예: 반영구, 미용문신"
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
         />
+        <p className="mt-1 text-xs text-slate-500">
+          쉼표로 구분하면 검색어마다 따로 검색하고, 겹치는 매장은 한 번만 저장합니다.
+        </p>
       </Field>
 
       <Field label="추가 카테고리 단어 (선택)">
@@ -376,8 +379,7 @@ export default function StartPage() {
                 {mode === "all_korea" && prev.city && prev.district && prev.dong
                   ? `${prev.city} ${prev.district} ${prev.dong} · `
                   : ""}
-                Page {prev.page} / {prev.listIndex}번째 · 누적{" "}
-                {prev.processed}건 완료
+                누적 {prev.processed}건 · 이어하면 이 동의 처음부터 다시 수집합니다
               </div>
             </div>
             <button

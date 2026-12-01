@@ -89,6 +89,34 @@ export class SupabaseRawRepo implements RawCrawlRepo {
     }
   }
 
+  async updateCounts(
+    runId: string,
+    counts: { collectedCount: number; savedCount: number }
+  ): Promise<void> {
+    const { error } = await this.client
+      .from("crawl_runs")
+      .update({
+        collected_count: counts.collectedCount,
+        saved_count: counts.savedCount,
+      })
+      .eq("id", runId);
+    if (error) throw new Error(`crawl_runs update 실패: ${error.message}`);
+  }
+
+  /** 앱이 강제 종료돼 running 으로 남은 이 PC 의 run 을 정리한다. */
+  async abortStaleRuns(host: string): Promise<void> {
+    const { error } = await this.client
+      .from("crawl_runs")
+      .update({
+        status: "aborted",
+        finished_at: new Date().toISOString(),
+        error: "앱이 비정상 종료됨",
+      })
+      .eq("host", host)
+      .eq("status", "running");
+    if (error) throw new Error(`crawl_runs 정리 실패: ${error.message}`);
+  }
+
   /**
    * canonical_reconcile_log 에서 최근 48h 내 드리프트(>0) 1건 조회.
    * 야간 reconcile 이 트리거 누락을 교정한 흔적 — 세션 시작 시 정합성 점검용. 없으면 null.

@@ -38,13 +38,3 @@ export async function runSearch(page: Page, keyword: string, log: Logger) {
 
   log.info("Search process completed");
 }
-
-export async function openPlaceUrl(page: Page, url: string, log: Logger) {
-  log.info(`Navigating to place URL: ${url}`);
-  await page.goto(url, {
-    waitUntil: "domcontentloaded",
-    timeout: 60000,
-  });
-  await humanDelay(page, 6000, 9000);
-  log.info("Place page loaded");
-}
