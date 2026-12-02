@@ -2,11 +2,14 @@ import type { Page, Frame } from "playwright";
 import { Logger } from "../logging/logger.js";
 import { waitForSearchFrame } from "../utils/selectors.js";
 import { StructureAssertError } from "../asserts.js";
+import { placeIdFromUrl } from "./place-identity.js";
 
 export interface ListItem {
   index: number;
   name: string;
   category?: string;
+  /** 결과가 한 곳이라 목록 없이 상세가 바로 열렸다 */
+  opened?: true;
 }
 
 const SCROLL_CONTAINER = "#_pcmap_list_scroll_container";
@@ -18,7 +21,7 @@ const CATEGORY_SELECTOR = "span.ulItq, span.YzBgS";
 const MAX_SCROLLS = 25;
 const SCROLL_SETTLE_MS = 900;
 
-async function hasEmptyResultMarker(frame: Frame): Promise<boolean> {
+async function hasEmptyResultMarker(frame: Frame | Page): Promise<boolean> {
   const text = await frame
     .evaluate(() => document.body?.innerText ?? "")
     .catch(() => "");
@@ -82,8 +85,7 @@ export async function collectListItems(
   log: Logger
 ): Promise<ListItem[]> {
   const frame = await waitForSearchFrame(page, log);
-  // 위음성 방지: 못 찾았다고 조용히 [] 를 반환하면 차단을 "빈 동"으로 오인한다.
-  if (!frame) throw new StructureAssertError("search_iframe_missing");
+  if (!frame) return withoutListFrame(page, log);
 
   const byName = new Map<string, ListItem>();
   const absorb = async () => {
@@ -122,6 +124,50 @@ export async function collectListItems(
     return [];
   }
   throw new StructureAssertError("list_empty_no_marker");
+}
+
+/**
+ * 네이버는 결과가 한 곳이면 목록 없이 상세를 바로 열고, 없으면 목록 대신 바깥 화면에 알린다.
+ * 둘 다 아니면 차단이나 구조 변경일 수 있으므로 빈 동으로 넘기지 않는다.
+ */
+async function withoutListFrame(page: Page, log: Logger): Promise<ListItem[]> {
+  const opened = await readOpenedPlace(page);
+  if (opened) {
+    log.info(`📍 목록 없이 상세가 바로 열림 — 한 곳: ${opened.name}`);
+    return [{ index: 0, ...opened, opened: true }];
+  }
+
+  if (await hasEmptyResultMarker(page)) {
+    log.info("🪹 목록 없이 '검색 결과 없음' 확인 — 실제 빈 동으로 처리");
+    return [];
+  }
+  throw new StructureAssertError("search_iframe_missing");
+}
+
+async function readOpenedPlace(
+  page: Page
+): Promise<{ name: string; category?: string } | null> {
+  if (!placeIdFromUrl(page.url())) return null;
+
+  const el = await page.$('iframe#entryIframe, iframe[id*="entryIframe"]');
+  const frame = await el?.contentFrame();
+  if (!frame) return null;
+
+  const title = await frame
+    .evaluate(() => {
+      const spans = document.querySelectorAll("#_title span");
+      const og = document.querySelector('meta[property="og:title"]')?.getAttribute("content");
+
+      return {
+        name: spans[0]?.textContent || og?.replace(/\s*:\s*네이버.*$/, "") || "",
+        category: spans[1]?.textContent || "",
+      };
+    })
+    .catch(() => null);
+  const name = title?.name.replace(/\s+/g, " ").trim();
+  if (!name) return null;
+
+  return { name, category: title!.category.trim() || undefined };
 }
 
 /**

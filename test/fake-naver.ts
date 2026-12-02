@@ -15,6 +15,8 @@ export interface FakeOptions {
   /** 이 매장은 눌러도 상세가 열리지 않는다 */
   dead?: Set<string>;
   captchaOn?: string;
+  /** 목록 없이 끝나는 검색: 한 곳이면 상세를 바로 열고, empty 면 바깥에 결과 없음, blank 면 아무것도 */
+  noList?: (query: string) => FakeShop | "empty" | "blank" | undefined;
 }
 
 const filler = "<i></i>".repeat(120);
@@ -23,6 +25,11 @@ const html = (body: string) => `<!doctype html><meta charset="utf-8">${body}${fi
 /** 네이버 지도의 iframe 3단 구조와 지연 렌더링만 흉내 낸다. 실제 네이버에는 요청하지 않는다. */
 export async function installFakeNaver(ctx: BrowserContext, opts: FakeOptions) {
   const clicks: string[] = [];
+  const searches: string[] = [];
+  await ctx.exposeBinding("__noList", (_src, q: string) => {
+    searches.push(q);
+    return opts.noList?.(q) ?? null;
+  });
   await ctx.route("**/*", (route) => {
     const url = new URL(route.request().url());
     const send = (body: string) =>
@@ -34,9 +41,15 @@ export async function installFakeNaver(ctx: BrowserContext, opts: FakeOptions) {
         const frame = (id, src) => { document.getElementById(id)?.remove(); const f = document.createElement('iframe'); f.id = id; f.src = src; f.width = 400; f.height = 500; box.append(f); };
         const list = (q) => frame('searchIframe', 'https://pcmap.place.naver.com/place/list?query=' + encodeURIComponent(q));
         let q = '';
-        document.querySelector('input').addEventListener('keydown', (e) => {
+        document.querySelector('input').addEventListener('keydown', async (e) => {
           if (e.key !== 'Enter') return;
-          q = e.target.value; history.pushState({}, '', '/p/search/' + encodeURIComponent(q)); list(q);
+          q = e.target.value; history.pushState({}, '', '/p/search/' + encodeURIComponent(q));
+          const only = await window.__noList(q);
+          if (only === 'empty') return void (box.textContent = '검색 결과가 없습니다');
+          if (only === 'blank') return;
+          if (!only) return list(q);
+          history.pushState({}, '', '/p/search/x/place/' + only.id);
+          frame('entryIframe', 'https://pcmap.place.naver.com/place/' + only.id + '/home?n=' + encodeURIComponent(only.name) + '&c=' + encodeURIComponent(only.category ?? ''));
         });
         addEventListener('message', (e) => {
           const { id, reset } = e.data;
@@ -81,9 +94,11 @@ export async function installFakeNaver(ctx: BrowserContext, opts: FakeOptions) {
     if (id) {
       clicks.push(id);
       // 이름·카테고리 클래스가 없는 지금의 네이버 상세
-      return send(`<div id="_title"><span class="ZZZ">x</span></div><div class="O8qbU tQY7D"><span class="LDgIH">서울 강남구 테스트로 ${id}</span></div><div class="O8qbU"><span class="xlx7Q">0507-0000-${id}</span></div><div class="O8qbU pSavy">영업 중</div><img id="business_1" src="https://ldb-phinf.pstatic.net/${id}.jpg">`);
+      const n = url.searchParams.get("n");
+      const title = n ? `<span class="ZZZ">${n}</span><span>${url.searchParams.get("c")}</span>` : `<span class="ZZZ">x</span>`;
+      return send(`<div id="_title">${title}</div><div class="O8qbU tQY7D"><span class="LDgIH">서울 강남구 테스트로 ${id}</span></div><div class="O8qbU"><span class="xlx7Q">0507-0000-${id}</span></div><div class="O8qbU pSavy">영업 중</div><img id="business_1" src="https://ldb-phinf.pstatic.net/${id}.jpg">`);
     }
     return route.abort();
   });
-  return clicks;
+  return { clicks, searches };
 }

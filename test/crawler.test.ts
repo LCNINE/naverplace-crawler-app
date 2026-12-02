@@ -42,17 +42,18 @@ async function crawl(
     },
   });
   let clicks: string[] = [];
+  let searches: string[] = [];
   let ctx: any;
   (session as any).browser = {
     launch: async () => {
       ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-      clicks = await installFakeNaver(ctx, fake);
+      ({ clicks, searches } = await installFakeNaver(ctx, fake));
     },
     newPage: () => ctx.newPage(),
     close: async () => void (await ctx?.close().catch(() => {})),
   };
   const error = await run(session).then(() => null, (e) => e as Error);
-  return { rows, finished, clicks, error };
+  return { rows, finished, clicks, searches, error };
 }
 
 test("2페이지에서 목록이 1페이지로 튀어도 중복·섞임 없이 끝난다", { timeout: 240_000 }, async () => {
@@ -86,6 +87,31 @@ test("검색어를 나눠 찾고 겹치는 매장은 한 번만, 광고·다른 
   assert.deepEqual(rows.map((r) => r.placeId), [a.id, b.id, c.id]);
   assert.deepEqual(clicks, [a.id, b.id, c.id]);
   assert.equal(rows[2].payload.naver_search, "강남구 삼성동 미용문신");
+});
+
+test("결과가 한 곳이라 상세가 바로 열리면 그 매장을 저장한다", { timeout: 120_000 }, async () => {
+  const only = { id: "10005555", name: "길상 반영구", category: "반영구화장" };
+  const { rows, finished, searches, error } = await crawl({ results: () => [], noList: () => only });
+  assert.equal(error, null);
+  assert.equal(finished[0].status, "completed");
+  assert.deepEqual(rows.map((r) => [r.payload.shop_name, r.placeId]), [[only.name, only.id]]);
+  assert.equal(rows[0].payload.category_main, "반영구화장");
+  assert.equal(searches.length, 1);
+});
+
+test("목록 없이 바깥에 결과 없음이 뜨면 다시 검색하지 않고 빈 동으로 끝낸다", { timeout: 120_000 }, async () => {
+  const { rows, finished, searches, error } = await crawl({ results: () => [], noList: () => "empty" });
+  assert.equal(error, null);
+  assert.equal(finished[0].status, "completed");
+  assert.equal(rows.length, 0);
+  assert.equal(searches.length, 1);
+});
+
+test("목록도 결과 없음도 없으면 빈 동으로 넘기지 않는다", { timeout: 180_000 }, async () => {
+  const { rows, finished, error } = await crawl({ results: () => [], noList: () => "blank" });
+  assert.match(error?.message ?? "", /search_iframe_missing/);
+  assert.equal(finished[0].status, "assert_failed");
+  assert.equal(rows.length, 0);
 });
 
 test("차단 화면이면 blocked 로 멈춘다", { timeout: 60_000 }, async () => {

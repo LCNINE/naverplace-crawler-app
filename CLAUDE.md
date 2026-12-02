@@ -78,7 +78,7 @@ SELECT * FROM extract_latest_places('coin_laundry');           -- 원장에서 �
 
 ## 안정성 / 위음성 방지
 
-- **`crawler/asserts.ts` `StructureAssertError`** — `collectListItems`가 search iframe을 못 찾거나, 0건인데 "검색결과 없음" 마커도 없으면 **조용히 `[]` 반환하지 않고 throw**. runner가 차단판정 → 재검색(`recoverList`) → 그래도 실패면 run을 `assert_failed`로 기록.
+- **`crawler/asserts.ts` `StructureAssertError`** — `collectListItems`가 search iframe을 못 찾거나, 0건인데 "검색결과 없음" 마커도 없으면 **조용히 `[]` 반환하지 않고 throw**. 단 네이버는 결과가 한 곳이면 목록 없이 상세(entryIframe)를 바로 열고, 없으면 목록 대신 바깥 화면에 결과 없음을 띄운다 — 이 둘은 실패가 아니다(`withoutListFrame`). 2026-12-01 매장이 드문 동(강화군 읍·면 등)이 이걸로 연속 실패해 세션이 자동 종료됐다. runner가 차단판정 → 재검색(`recoverList`) → 그래도 실패면 run을 `assert_failed`로 기록.
 - **`crawler/logging/run-recorder.ts` `RunRecorder`** — 동 단위로 로그/스크린샷을 메모리에 모으다 run 실패 시 `dataDir|userData/run-dumps/<runId>`로 dump(`FileDumpSink`). 성공 run은 버림.
 - **목록 항목은 순번이 아니라 매장명으로 누른다**(`clickListItem`). 상세는 `awaitFreshPlace` 가 URL 과 entryIframe 의 place_id 가 같고 이전 매장과 다를 때만 추출하고, 추출이 끝난 뒤 한 번 더 확인한다. 2026-11 에 추출 도중 새로고침으로 목록이 1페이지로 돌아가 같은 매장을 3,032번 저장하고 이름과 place_id 가 섞인 사고가 있었다.
 - **목록 페이지가 어긋나면 `ensureListPage` 가 다시 검색해 되돌린다.** 못 돌아가면 `assert_failed`. 실제 페이지 번호에 `currentPage` 를 맞추지 않는다(그게 무한 반복의 원인이었다).

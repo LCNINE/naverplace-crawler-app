@@ -708,7 +708,8 @@ export class CrawlSession {
             break;
           }
 
-          this.listIndex.add(await readListState(this.page!, logger));
+          const opened = items[0].opened === true;
+          if (!opened) this.listIndex.add(await readListState(this.page!, logger));
           const todo = items.filter((item) => {
             if (doneNames.has(item.name)) return false;
             if (matchesCategory(this.keywords, item.category, this.opts.extraCategoryKeywords))
@@ -724,7 +725,9 @@ export class CrawlSession {
             this.currentListIndex = item.index;
             doneNames.add(item.name);
 
-            const listedId = this.listIndex.idFor(item.name);
+            const listedId = item.opened
+              ? placeIdFromUrl(this.page!.url())
+              : this.listIndex.idFor(item.name);
             if (listedId && this.savedPlaceIds.has(listedId)) {
               known += 1;
               logger.info(`⏩ 다른 동에서 저장한 매장 skip: ${item.name} (${listedId})`);
@@ -794,6 +797,8 @@ export class CrawlSession {
           // 이름은 다른데 place_id 가 전부 겹치면 엉뚱한 목록을 도는 중이다
           if (repeated >= 3 && repeated === todo.length)
             throw new StructureAssertError("page_repeats", this.currentPage);
+
+          if (opened) break;
 
           await this.ensureListPage(query);
           const moved = await withDeadline(
@@ -906,13 +911,10 @@ export class CrawlSession {
     query: string
   ): Promise<ScrapedPlaceInfo> {
     const { logger } = this.opts;
-    await this.ensureListPage(query);
     const page = this.page!;
-
-    const previousId = placeIdFromUrl(page.url());
-    if (!(await clickListItem(page, item.name, logger)))
-      throw new Error("목록에서 누르지 못함");
-    const placeId = await awaitFreshPlace(page, previousId, item.name);
+    const placeId = item.opened
+      ? await awaitFreshPlace(page, undefined, item.name)
+      : await this.clickAndAwait(item, query);
 
     return extractDetail(
       page,
@@ -929,6 +931,16 @@ export class CrawlSession {
       },
       logger
     );
+  }
+
+  private async clickAndAwait(item: ListItem, query: string): Promise<string> {
+    await this.ensureListPage(query);
+    const page = this.page!;
+    const previousId = placeIdFromUrl(page.url());
+    if (!(await clickListItem(page, item.name, this.opts.logger)))
+      throw new Error("목록에서 누르지 못함");
+
+    return awaitFreshPlace(page, previousId, item.name);
   }
 
   private async saveRaw(
