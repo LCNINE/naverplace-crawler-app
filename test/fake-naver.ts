@@ -48,7 +48,7 @@ export async function installFakeNaver(ctx: BrowserContext, opts: FakeOptions) {
           if (only === 'empty') return void (box.textContent = '검색 결과가 없습니다');
           if (only === 'blank') return;
           if (!only) return list(q);
-          history.pushState({}, '', '/p/search/x/place/' + only.id);
+          history.pushState({}, '', '/p/search/' + encodeURIComponent(q) + '?placePath=%2Fhome');
           frame('entryIframe', 'https://pcmap.place.naver.com/place/' + only.id + '/home?n=' + encodeURIComponent(only.name) + '&c=' + encodeURIComponent(only.category ?? ''));
         });
         addEventListener('message', (e) => {

@@ -8,8 +8,8 @@ export interface ListItem {
   index: number;
   name: string;
   category?: string;
-  /** 결과가 한 곳이라 목록 없이 상세가 바로 열렸다 */
-  opened?: true;
+  /** 결과가 한 곳이라 목록 없이 상세가 바로 열렸다. 이때 주소창엔 place_id 가 없다 */
+  openedPlaceId?: string;
 }
 
 const SCROLL_CONTAINER = "#_pcmap_list_scroll_container";
@@ -133,8 +133,8 @@ export async function collectListItems(
 async function withoutListFrame(page: Page, log: Logger): Promise<ListItem[]> {
   const opened = await readOpenedPlace(page);
   if (opened) {
-    log.info(`📍 목록 없이 상세가 바로 열림 — 한 곳: ${opened.name}`);
-    return [{ index: 0, ...opened, opened: true }];
+    log.info(`📍 목록 없이 상세가 바로 열림 — 한 곳: ${opened.name} (${opened.openedPlaceId})`);
+    return [{ index: 0, ...opened }];
   }
 
   if (await hasEmptyResultMarker(page)) {
@@ -146,12 +146,11 @@ async function withoutListFrame(page: Page, log: Logger): Promise<ListItem[]> {
 
 async function readOpenedPlace(
   page: Page
-): Promise<{ name: string; category?: string } | null> {
-  if (!placeIdFromUrl(page.url())) return null;
-
+): Promise<{ name: string; category?: string; openedPlaceId: string } | null> {
   const el = await page.$('iframe#entryIframe, iframe[id*="entryIframe"]');
   const frame = await el?.contentFrame();
-  if (!frame) return null;
+  const openedPlaceId = frame && placeIdFromUrl(frame.url());
+  if (!openedPlaceId) return null;
 
   const title = await frame
     .evaluate(() => {
@@ -167,7 +166,7 @@ async function readOpenedPlace(
   const name = title?.name.replace(/\s+/g, " ").trim();
   if (!name) return null;
 
-  return { name, category: title!.category.trim() || undefined };
+  return { name, category: title!.category.trim() || undefined, openedPlaceId };
 }
 
 /**

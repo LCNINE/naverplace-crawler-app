@@ -10,6 +10,13 @@ async function entryContentFrame(page: Page): Promise<Frame | null> {
   return (await el?.contentFrame()) ?? null;
 }
 
+/** 결과가 한 곳이라 상세가 바로 열리면 주소창엔 place_id 가 없다. 상세 프레임 주소를 먼저 본다 */
+export async function openedPlaceId(page: Page): Promise<string | undefined> {
+  const frame = await entryContentFrame(page).catch(() => null);
+
+  return (frame && placeIdFromUrl(frame.url())) || placeIdFromUrl(page.url());
+}
+
 async function entryShowsName(page: Page, name: string): Promise<boolean> {
   const frame = await entryContentFrame(page);
   const text = await frame

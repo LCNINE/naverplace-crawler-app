@@ -708,7 +708,7 @@ export class CrawlSession {
             break;
           }
 
-          const opened = items[0].opened === true;
+          const opened = items[0].openedPlaceId !== undefined;
           if (!opened) this.listIndex.add(await readListState(this.page!, logger));
           const todo = items.filter((item) => {
             if (doneNames.has(item.name)) return false;
@@ -725,9 +725,7 @@ export class CrawlSession {
             this.currentListIndex = item.index;
             doneNames.add(item.name);
 
-            const listedId = item.opened
-              ? placeIdFromUrl(this.page!.url())
-              : this.listIndex.idFor(item.name);
+            const listedId = item.openedPlaceId ?? this.listIndex.idFor(item.name);
             if (listedId && this.savedPlaceIds.has(listedId)) {
               known += 1;
               logger.info(`⏩ 다른 동에서 저장한 매장 skip: ${item.name} (${listedId})`);
@@ -912,9 +910,7 @@ export class CrawlSession {
   ): Promise<ScrapedPlaceInfo> {
     const { logger } = this.opts;
     const page = this.page!;
-    const placeId = item.opened
-      ? await awaitFreshPlace(page, undefined, item.name)
-      : await this.clickAndAwait(item, query);
+    const placeId = item.openedPlaceId ?? (await this.clickAndAwait(item, query));
 
     return extractDetail(
       page,

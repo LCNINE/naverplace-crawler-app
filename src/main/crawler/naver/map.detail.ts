@@ -2,7 +2,7 @@ import type { Page } from "playwright";
 import { Logger } from "../logging/logger.js";
 import { entryFrame } from "../utils/selectors.js";
 import { regionFromAddress } from "../extractors/region.js";
-import { placeIdFromUrl } from "./place-identity.js";
+import { openedPlaceId } from "./place-identity.js";
 import {
   extractDongFromAddress,
   extractInstagramUsername,
@@ -724,7 +724,7 @@ export async function extractDetail(
   }
 
   // 추출하는 사이에 다른 매장으로 바뀌었으면 필드가 섞였을 수 있다
-  const placeIdNow = placeIdFromUrl(page.url());
+  const placeIdNow = await openedPlaceId(page);
   if (placeIdNow !== ctx.placeId) {
     throw new Error(
       `상세 화면이 추출 도중 바뀜: ${ctx.placeId} → ${placeIdNow ?? "없음"}`
