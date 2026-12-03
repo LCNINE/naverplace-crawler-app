@@ -896,6 +896,7 @@ export class CrawlSession {
             savedCount: saved,
             error: msg,
             dumpLocation: dump?.location,
+            failureDetail: err instanceof StructureAssertError ? err.detail : undefined,
           })
           .catch(() => undefined);
       }

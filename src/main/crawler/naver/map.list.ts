@@ -1,6 +1,6 @@
 import type { Page, Frame } from "playwright";
 import { Logger } from "../logging/logger.js";
-import { waitForSearchFrame } from "../utils/selectors.js";
+import { findSearchFrameByUrl, waitForSearchFrame } from "../utils/selectors.js";
 import { StructureAssertError } from "../asserts.js";
 import { placeIdFromUrl } from "./place-identity.js";
 
@@ -271,6 +271,17 @@ export async function getCurrentPageNumber(
   return frame ? (await readPagination(frame)).current : null;
 }
 
+/** 지금 목록에 그려진 매장 이름을 이어 붙인 것. 페이지가 바뀌었는지 번호와 별개로 확인한다 */
+function readListSignature(frame: Frame): Promise<string> {
+  return frame.evaluate((nameSelectors) => {
+    for (const sel of nameSelectors) {
+      const spans = Array.from(document.querySelectorAll(sel));
+      if (spans.length > 0) return spans.map((s) => (s.textContent ?? "").trim()).join("|");
+    }
+    return "";
+  }, NAME_SELECTORS);
+}
+
 /** 마지막 페이지면 false. 다음 페이지가 있는데 넘어가지 못하면 누락이므로 throw. */
 export async function goToNextPage(page: Page, log: Logger): Promise<boolean> {
   const frame = await waitForSearchFrame(page, log);
@@ -278,6 +289,7 @@ export async function goToNextPage(page: Page, log: Logger): Promise<boolean> {
 
   const before = await readPagination(frame);
   if (!before.nextNumberLink && !before.nextArrow) return false;
+  const beforeList = await readListSignature(frame).catch(() => "");
 
   const target = before.nextNumberLink
     ? frame
@@ -286,17 +298,34 @@ export async function goToNextPage(page: Page, log: Logger): Promise<boolean> {
     : frame.locator("a").filter({ hasText: /^\s*다음페이지\s*$/ });
   await target.first().click({ timeout: 15_000 });
 
+  let after: Pagination | null = null;
+  let afterList = "";
+  let afterUrl = "";
   for (let i = 0; i < 20; i++) {
     await page.waitForTimeout(500);
-    const now = (await readPagination(frame).catch(() => null))?.current;
-    if (now != null && now > (before.current ?? 1)) {
+    // 클릭으로 목록 프레임이 새로 그려지면 잡아 둔 frame 은 옛것이 된다
+    const now = (await findSearchFrameByUrl(page)) ?? frame;
+    after = await readPagination(now).catch(() => null);
+    afterList = await readListSignature(now).catch(() => "");
+    afterUrl = now.url();
+    const numberMoved = after?.current != null && after.current > (before.current ?? 1);
+    const listMoved = afterList !== "" && beforeList !== "" && afterList !== beforeList;
+    if (numberMoved || listMoved) {
       // 번호가 먼저 바뀌고 목록이 뒤따라 그려진다
       await page.waitForTimeout(2000);
-      log.info(`📄 ${now}페이지로 이동`);
+      log.info(`📄 ${after?.current ?? "?"}페이지로 이동${numberMoved ? "" : " (번호 대신 목록 변화로 확인)"}`);
       return true;
     }
   }
-  throw new StructureAssertError("next_page_stuck", before);
+  throw new StructureAssertError("next_page_stuck", {
+    before,
+    after,
+    clicked: before.nextNumberLink ? `${before.current! + 1}` : "다음페이지",
+    beforeFirst: beforeList.split("|").slice(0, 3),
+    afterFirst: afterList.split("|").slice(0, 3),
+    frameUrl: afterUrl,
+    staleFrameDetached: frame.isDetached(),
+  });
 }
 
 /** 검색 직후(1페이지)에서 목표 페이지까지 순서대로 넘긴다. */

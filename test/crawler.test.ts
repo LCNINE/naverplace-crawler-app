@@ -114,6 +114,15 @@ test("목록도 결과 없음도 없으면 빈 동으로 넘기지 않는다", {
   assert.equal(rows.length, 0);
 });
 
+test("다음 페이지로 못 넘어가면 그때 페이지 버튼 상태를 남긴다", { timeout: 120_000 }, async () => {
+  const { finished, error } = await crawl({ results: () => [shops(0, 3), shops(3, 2)], stuckPager: true });
+  assert.match(error!.message, /next_page_stuck/);
+  assert.equal(finished[0].status, "assert_failed");
+  assert.equal(finished[0].failureDetail.clicked, "2");
+  assert.equal(finished[0].failureDetail.before.current, 1);
+  assert.deepEqual(finished[0].failureDetail.afterFirst, ["매장0", "매장1", "매장2"]);
+});
+
 test("차단 화면이면 blocked 로 멈춘다", { timeout: 60_000 }, async () => {
   const { rows, finished, error } = await crawl({ results: () => [], captchaOn: "반영구" });
   assert.match(error!.message, /^IP_BLOCK:/);

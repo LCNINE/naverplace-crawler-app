@@ -79,6 +79,7 @@ export class SupabaseRawRepo implements RawCrawlRepo {
     if (summary.savedCount != null) patch.saved_count = summary.savedCount;
     if (summary.error != null) patch.error = summary.error;
     if (summary.dumpLocation != null) patch.dump_location = summary.dumpLocation;
+    if (summary.failureDetail != null) patch.meta = { failure: summary.failureDetail };
 
     const { error } = await this.client
       .from("crawl_runs")

@@ -61,6 +61,8 @@ export interface RunSummary {
   savedCount?: number;
   error?: string;
   dumpLocation?: string;
+  /** 구조 단언이 깨졌을 때 그 순간의 화면 상태. crawl_runs.meta.failure 로 남는다 */
+  failureDetail?: unknown;
 }
 
 export interface RawCrawlRepo {

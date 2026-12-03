@@ -15,6 +15,8 @@ export interface FakeOptions {
   /** 이 매장은 눌러도 상세가 열리지 않는다 */
   dead?: Set<string>;
   captchaOn?: string;
+  /** 페이지 버튼을 눌러도 아무 일도 안 일어난다 */
+  stuckPager?: boolean;
   /** 목록 없이 끝나는 검색: 한 곳이면 상세를 바로 열고, empty 면 바깥에 결과 없음, blank 면 아무것도 */
   noList?: (query: string) => FakeShop | "empty" | "blank" | undefined;
 }
@@ -68,7 +70,7 @@ export async function installFakeNaver(ctx: BrowserContext, opts: FakeOptions) {
       const pages = opts.results(query);
       if (pages.length === 0) return send("<p>검색 결과가 없습니다</p>");
       return send(`<div id="_pcmap_list_scroll_container" style="height:300px;overflow:auto"><ul></ul></div><div class="zRM9F"></div><script>
-        const pages = ${JSON.stringify(pages)}, reset = ${JSON.stringify([...(opts.resetAfter ?? [])])}, dead = ${JSON.stringify([...(opts.dead ?? [])])};
+        const pages = ${JSON.stringify(pages)}, reset = ${JSON.stringify([...(opts.resetAfter ?? [])])}, dead = ${JSON.stringify([...(opts.dead ?? [])])}, stuck = ${opts.stuckPager ? "true" : "false"};
         window.__APOLLO_STATE__ = Object.fromEntries(pages[0].map((s) => ['PlaceSummary:' + s.id, { id: s.id, name: s.name }]));
         let cur = 0, shown = 0;
         const ul = document.querySelector('ul'), box = ul.parentElement, pg = document.querySelector('.zRM9F');
@@ -84,7 +86,7 @@ export async function installFakeNaver(ctx: BrowserContext, opts: FakeOptions) {
         const draw = () => {
           ul.innerHTML = ''; shown = 0; box.scrollTop = 0; more();
           pg.innerHTML = pages.map((_, i) => '<a href="#" class="mBN2s ' + (i === cur ? 'qxokY' : '') + '">' + (i + 1) + '</a>').join('') + '<a href="#" class="eUTV2" aria-disabled="' + (cur === pages.length - 1) + '">다음페이지</a>';
-          [...pg.children].forEach((a, i) => a.onclick = (e) => { e.preventDefault(); const to = i < pages.length ? i : cur + 1; if (to < pages.length) setTimeout(() => { cur = to; draw(); }, 400); });
+          [...pg.children].forEach((a, i) => a.onclick = (e) => { e.preventDefault(); if (stuck) return; const to = i < pages.length ? i : cur + 1; if (to < pages.length) setTimeout(() => { cur = to; draw(); }, 400); });
         };
         box.onscroll = () => { if (box.scrollTop + box.clientHeight > box.scrollHeight - 40) setTimeout(more, 100); };
         draw();
