@@ -32,7 +32,7 @@ async function crawl(
   const abort = new AbortController();
   const session = new CrawlSession({
     sessionId: "t", mode: "single", keyword, city: "서울", district: "강남구", dong: "삼성동",
-    headful: false, slowMo: 0, collectMenu: false, logger, pace: noPace,
+    headful: false, slowMo: 0, collectMenu: false, logger, pace: noPace, nextPageRetryWaitsMs: [0, 0, 0],
     onProgress: () => {}, signal: abort.signal,
     rawRepo: {
       startRun: async (m) => m.runId,
@@ -121,6 +121,15 @@ test("다음 페이지로 못 넘어가면 그때 페이지 버튼 상태를 남
   assert.equal(finished[0].failureDetail.clicked, "2");
   assert.equal(finished[0].failureDetail.before.current, 1);
   assert.deepEqual(finished[0].failureDetail.afterFirst, ["매장0", "매장1", "매장2"]);
+  assert.deepEqual(finished[0].pageRetries.map((r: any) => r.ok), [false, false, false]);
+});
+
+test("다음 페이지가 막혀도 다시 검색해서 열리면 끝까지 모은다", { timeout: 120_000 }, async () => {
+  const { rows, finished, error } = await crawl({ results: () => [shops(0, 3), shops(3, 2)], stuckPager: 1 });
+  assert.equal(error, null);
+  assert.equal(finished[0].status, "completed");
+  assert.equal(rows.length, 5);
+  assert.deepEqual(finished[0].pageRetries, [{ page: 2, waitedMs: 0, ok: true }]);
 });
 
 test("차단 화면이면 blocked 로 멈춘다", { timeout: 60_000 }, async () => {

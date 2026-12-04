@@ -15,8 +15,8 @@ export interface FakeOptions {
   /** 이 매장은 눌러도 상세가 열리지 않는다 */
   dead?: Set<string>;
   captchaOn?: string;
-  /** 페이지 버튼을 눌러도 아무 일도 안 일어난다 */
-  stuckPager?: boolean;
+  /** 페이지 버튼을 눌러도 아무 일도 안 일어난다. 숫자면 그 횟수만큼의 검색에서만 */
+  stuckPager?: boolean | number;
   /** 목록 없이 끝나는 검색: 한 곳이면 상세를 바로 열고, empty 면 바깥에 결과 없음, blank 면 아무것도 */
   noList?: (query: string) => FakeShop | "empty" | "blank" | undefined;
 }
@@ -28,6 +28,7 @@ const html = (body: string) => `<!doctype html><meta charset="utf-8">${body}${fi
 export async function installFakeNaver(ctx: BrowserContext, opts: FakeOptions) {
   const clicks: string[] = [];
   const searches: string[] = [];
+  let stuckLeft = opts.stuckPager === true ? Infinity : opts.stuckPager || 0;
   await ctx.exposeBinding("__noList", (_src, q: string) => {
     searches.push(q);
     return opts.noList?.(q) ?? null;
@@ -70,7 +71,7 @@ export async function installFakeNaver(ctx: BrowserContext, opts: FakeOptions) {
       const pages = opts.results(query);
       if (pages.length === 0) return send("<p>검색 결과가 없습니다</p>");
       return send(`<div id="_pcmap_list_scroll_container" style="height:300px;overflow:auto"><ul></ul></div><div class="zRM9F"></div><script>
-        const pages = ${JSON.stringify(pages)}, reset = ${JSON.stringify([...(opts.resetAfter ?? [])])}, dead = ${JSON.stringify([...(opts.dead ?? [])])}, stuck = ${opts.stuckPager ? "true" : "false"};
+        const pages = ${JSON.stringify(pages)}, reset = ${JSON.stringify([...(opts.resetAfter ?? [])])}, dead = ${JSON.stringify([...(opts.dead ?? [])])}, stuck = ${stuckLeft-- > 0 ? "true" : "false"};
         window.__APOLLO_STATE__ = Object.fromEntries(pages[0].map((s) => ['PlaceSummary:' + s.id, { id: s.id, name: s.name }]));
         let cur = 0, shown = 0;
         const ul = document.querySelector('ul'), box = ul.parentElement, pg = document.querySelector('.zRM9F');

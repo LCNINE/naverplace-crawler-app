@@ -63,6 +63,14 @@ export interface RunSummary {
   dumpLocation?: string;
   /** 구조 단언이 깨졌을 때 그 순간의 화면 상태. crawl_runs.meta.failure 로 남는다 */
   failureDetail?: unknown;
+  /** 다음 페이지로 못 넘어가 쉬었다가 다시 시도한 기록. crawl_runs.meta.pageRetries 로 남는다 */
+  pageRetries?: PageRetry[];
+}
+
+export interface PageRetry {
+  page: number;
+  waitedMs: number;
+  ok: boolean;
 }
 
 export interface RawCrawlRepo {
