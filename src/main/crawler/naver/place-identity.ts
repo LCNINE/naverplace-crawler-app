@@ -1,8 +1,9 @@
 import type { Frame, Page } from "playwright";
 import { normalizeText } from "../extractors/place.js";
 
+/** 상세 주소는 업종마다 경로가 다르다: /place/{id}, /nailshop/{id}/home, /hairshop/{id}/home 등 */
 export function placeIdFromUrl(url: string): string | undefined {
-  return url.match(/\/place\/(\d+)/)?.[1];
+  return url.match(/\/[a-z]+\/(\d+)(?=[/?#]|$)/)?.[1];
 }
 
 async function entryContentFrame(page: Page): Promise<Frame | null> {

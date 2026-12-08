@@ -20,7 +20,7 @@ import { humanDelay, randMs } from "./utils/human.js";
 import { notifyChat } from "../notifier.js";
 import type { Logger } from "./logging/logger.js";
 import type { ScrapedPlaceInfo } from "./extractors/place.js";
-import type { PageRetry, RawCrawlRepo, RunStatus } from "./extractors/raw-repository.js";
+import type { RawCrawlRepo, RunStatus } from "./extractors/raw-repository.js";
 import { isStructureAssertError, StructureAssertError } from "./asserts.js";
 import type { RunRecorder } from "./logging/run-recorder.js";
 import { KOREA_CITIES } from "./config/korea-data.js";
@@ -82,11 +82,6 @@ const ITEM_DEADLINE_MS = 90_000;
 const LIST_DEADLINE_MS = 120_000;
 const SEARCH_DEADLINE_MS = 120_000;
 const DONG_GAP_MS: [number, number] = [10_000, 25_000];
-// 넘긴 페이지가 빈 화면이면 대개 새로 검색하면 열린다(12-03~04 실측: 20초 뒤 다음 동은 19번 중 15번 정상)
-const NEXT_PAGE_RETRY_WAITS_MS = [30_000, 120_000, 300_000];
-
-const isNextPageStuck = (err: unknown) =>
-  err instanceof StructureAssertError && err.what === "next_page_stuck";
 
 export type CrawlMode = "single" | "all_korea";
 
@@ -142,8 +137,6 @@ export interface CrawlSessionOptions {
   recorder?: RunRecorder;
   /** 테스트에서 대기 시간을 줄일 때만 넘긴다 */
   pace?: PacerOptions;
-  /** 테스트에서 대기 시간을 줄일 때만 넘긴다 */
-  nextPageRetryWaitsMs?: number[];
   logger: Logger;
   onProgress: (e: ProgressEvent) => void;
   signal: AbortSignal;
@@ -294,45 +287,6 @@ export class CrawlSession {
 
     logger.warn(`⚠️ 목록이 ${this.currentPage}페이지가 아니라 ${actual}페이지 — 다시 검색해 복구`);
     await this.restoreList(query);
-  }
-
-  /** 다음 페이지가 빈 화면이면 쉬었다가 새로 검색해 그 페이지까지 다시 넘긴다. 끝까지 안 되면 마지막 next_page_stuck 을 던진다 */
-  private async goToNextPageWithRetry(query: string, retries: PageRetry[]): Promise<boolean> {
-    const { logger } = this.opts;
-    const target = this.currentPage + 1;
-    let lastErr: unknown;
-    try {
-      return await withDeadline(goToNextPage(this.page!, logger), LIST_DEADLINE_MS, "다음 페이지");
-    } catch (err) {
-      if (!isNextPageStuck(err)) throw err;
-      lastErr = err;
-    }
-
-    for (const waitMs of this.opts.nextPageRetryWaitsMs ?? NEXT_PAGE_RETRY_WAITS_MS) {
-      logger.warn(`⏸️ ${target}페이지가 빈 화면 — ${waitMs / 1000}초 쉬고 다시 검색`);
-      await sleepUntilAborted(waitMs, this.opts.signal);
-      if (this.stopped) return false;
-
-      try {
-        await this.search(query);
-        await this.throwIfBlocked(query);
-        const ok = await withDeadline(
-          goToSpecificPage(this.page!, target, logger),
-          LIST_DEADLINE_MS,
-          "다음 페이지 재시도"
-        );
-        retries.push({ page: target, waitedMs: waitMs, ok: true });
-        logger.info(`▶️ ${waitMs / 1000}초 쉬고 ${target}페이지 ${ok ? "열림" : "없음(마지막 페이지)"}`);
-
-        return ok;
-      } catch (err) {
-        if (!isNextPageStuck(err)) throw err;
-        retries.push({ page: target, waitedMs: waitMs, ok: false });
-        lastErr = err;
-      }
-    }
-
-    throw lastErr;
   }
 
   private async restoreList(query: string): Promise<void> {
@@ -699,7 +653,6 @@ export class CrawlSession {
     let attempted = 0;
     let failed = 0;
     let known = 0; // 이 세션의 다른 동에서 이미 저장해 열지 않은 매장
-    const pageRetries: PageRetry[] = [];
     this.listIndex.clear();
     const seenPlaceIds = new Set<string>();
     // 검색어가 여러 개면 같은 매장이 겹쳐 나온다
@@ -741,10 +694,11 @@ export class CrawlSession {
         await this.throwIfBlocked(query);
         this.emitProgress();
 
+        let openedOnNextPage: ListItem | null = null;
         while (!this.stopped) {
           let items: ListItem[];
           try {
-            items = await this.collect();
+            items = openedOnNextPage ? [openedOnNextPage] : await this.collect();
           } catch (err) {
             if (!isStructureAssertError(err) || this.currentPage !== 1) throw err;
             items = await this.recoverList(city, district, dong, query, err);
@@ -846,11 +800,16 @@ export class CrawlSession {
           if (opened) break;
 
           await this.ensureListPage(query);
-          const moved = await this.goToNextPageWithRetry(query, pageRetries);
-          if (!moved) {
+          const moved = await withDeadline(
+            goToNextPage(this.page!, logger),
+            LIST_DEADLINE_MS,
+            "다음 페이지"
+          );
+          if (moved === false) {
             logger.info(`📌 마지막 페이지: ${query} (${this.currentPage}페이지)`);
             break;
           }
+          if (moved !== true) openedOnNextPage = moved;
           this.currentPage += 1;
           this.currentListIndex = 0;
           this.emitProgress();
@@ -911,7 +870,6 @@ export class CrawlSession {
             status: this.stopped ? "aborted" : "completed",
             collectedCount: collected,
             savedCount: saved,
-            pageRetries,
           });
           if (!this.stopped)
             for (const id of seenPlaceIds) this.savedPlaceIds.add(id);
@@ -941,7 +899,6 @@ export class CrawlSession {
             error: msg,
             dumpLocation: dump?.location,
             failureDetail: err instanceof StructureAssertError ? err.detail : undefined,
-            pageRetries,
           })
           .catch(() => undefined);
       }

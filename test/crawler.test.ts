@@ -32,7 +32,7 @@ async function crawl(
   const abort = new AbortController();
   const session = new CrawlSession({
     sessionId: "t", mode: "single", keyword, city: "서울", district: "강남구", dong: "삼성동",
-    headful: false, slowMo: 0, collectMenu: false, logger, pace: noPace, nextPageRetryWaitsMs: [0, 0, 0],
+    headful: false, slowMo: 0, collectMenu: false, logger, pace: noPace,
     onProgress: () => {}, signal: abort.signal,
     rawRepo: {
       startRun: async (m) => m.runId,
@@ -121,15 +121,36 @@ test("다음 페이지로 못 넘어가면 그때 페이지 버튼 상태를 남
   assert.equal(finished[0].failureDetail.clicked, "2");
   assert.equal(finished[0].failureDetail.before.current, 1);
   assert.deepEqual(finished[0].failureDetail.afterFirst, ["매장0", "매장1", "매장2"]);
-  assert.deepEqual(finished[0].pageRetries.map((r: any) => r.ok), [false, false, false]);
 });
 
-test("다음 페이지가 막혀도 다시 검색해서 열리면 끝까지 모은다", { timeout: 120_000 }, async () => {
-  const { rows, finished, error } = await crawl({ results: () => [shops(0, 3), shops(3, 2)], stuckPager: 1 });
+test("마지막 페이지 뒤 빈 페이지 버튼을 누르면 결과 없음을 보고 마지막 페이지로 끝낸다", { timeout: 120_000 }, async () => {
+  const { rows, finished, error } = await crawl({ results: () => [shops(0, 3), shops(3, 2), []] });
   assert.equal(error, null);
   assert.equal(finished[0].status, "completed");
-  assert.equal(rows.length, 5);
-  assert.deepEqual(finished[0].pageRetries, [{ page: 2, waitedMs: 0, ok: true }]);
+  assert.deepEqual(rows.map((r) => r.payload.shop_name), ["매장0", "매장1", "매장2", "매장3", "매장4"]);
+});
+
+test("넘긴 페이지가 한 곳이라 상세가 바로 열리면 그 매장까지 저장한다", { timeout: 120_000 }, async () => {
+  const last = { id: "10009999", name: "마지막 한 곳", category: "반영구화장" };
+  const { rows, finished, error } = await crawl({
+    results: () => [shops(0, 3), [last]],
+    singlePageOpensDetail: true,
+    entryPath: "nailshop",
+  });
+  assert.equal(error, null);
+  assert.equal(finished[0].status, "completed");
+  assert.deepEqual(
+    rows.map((r) => [r.payload.shop_name, r.placeId]),
+    [...shops(0, 3), last].map((s) => [s.name, s.id])
+  );
+});
+
+test("결과가 한 곳인 상세 주소가 업종 경로(/nailshop/)여도 저장한다", { timeout: 120_000 }, async () => {
+  const only = { id: "10006666", name: "래쉬 한 곳", category: "반영구화장" };
+  const { rows, finished, error } = await crawl({ results: () => [], noList: () => only, entryPath: "nailshop" });
+  assert.equal(error, null);
+  assert.equal(finished[0].status, "completed");
+  assert.deepEqual(rows.map((r) => [r.payload.shop_name, r.placeId]), [[only.name, only.id]]);
 });
 
 test("차단 화면이면 blocked 로 멈춘다", { timeout: 60_000 }, async () => {

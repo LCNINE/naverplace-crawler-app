@@ -282,14 +282,20 @@ function readListSignature(frame: Frame): Promise<string> {
   }, NAME_SELECTORS);
 }
 
-/** 마지막 페이지면 false. 다음 페이지가 있는데 넘어가지 못하면 누락이므로 throw. */
-export async function goToNextPage(page: Page, log: Logger): Promise<boolean> {
+/**
+ * 마지막 페이지면 false. 네이버는 마지막 페이지 뒤에도 버튼을 하나 더 띄울 때가 있어
+ * 누르면 '조건에 맞는 업체가 없습니다' 가 뜨는데, 이것도 마지막 페이지다.
+ * 넘긴 페이지에 한 곳만 있으면 목록 대신 그 상세가 바로 열리므로 그 매장을 돌려준다.
+ * 다음 페이지가 있는데 넘어가지 못하면 누락이므로 throw.
+ */
+export async function goToNextPage(page: Page, log: Logger): Promise<boolean | ListItem> {
   const frame = await waitForSearchFrame(page, log);
   if (!frame) throw new StructureAssertError("search_iframe_missing");
 
   const before = await readPagination(frame);
   if (!before.nextNumberLink && !before.nextArrow) return false;
   const beforeList = await readListSignature(frame).catch(() => "");
+  const beforeOpenedId = (await readOpenedPlace(page).catch(() => null))?.openedPlaceId;
 
   const target = before.nextNumberLink
     ? frame
@@ -303,8 +309,16 @@ export async function goToNextPage(page: Page, log: Logger): Promise<boolean> {
   let afterUrl = "";
   for (let i = 0; i < 20; i++) {
     await page.waitForTimeout(500);
+    const listFrame = await findSearchFrameByUrl(page);
+    if (!listFrame) {
+      const opened = await readOpenedPlace(page).catch(() => null);
+      if (opened && opened.openedPlaceId !== beforeOpenedId) {
+        log.info(`📍 ${(before.current ?? 1) + 1}페이지는 한 곳이라 상세가 바로 열림: ${opened.name} (${opened.openedPlaceId})`);
+        return { index: 0, ...opened };
+      }
+    }
     // 클릭으로 목록 프레임이 새로 그려지면 잡아 둔 frame 은 옛것이 된다
-    const now = (await findSearchFrameByUrl(page)) ?? frame;
+    const now = listFrame ?? frame;
     after = await readPagination(now).catch(() => null);
     afterList = await readListSignature(now).catch(() => "");
     afterUrl = now.url();
@@ -315,6 +329,10 @@ export async function goToNextPage(page: Page, log: Logger): Promise<boolean> {
       await page.waitForTimeout(2000);
       log.info(`📄 ${after?.current ?? "?"}페이지로 이동${numberMoved ? "" : " (번호 대신 목록 변화로 확인)"}`);
       return true;
+    }
+    if (listFrame && afterList === "" && (await hasEmptyResultMarker(listFrame))) {
+      log.info(`📌 ${(before.current ?? 1) + 1}페이지 버튼은 있지만 '결과 없음' — 마지막 페이지`);
+      return false;
     }
   }
   throw new StructureAssertError("next_page_stuck", {
@@ -336,7 +354,7 @@ export async function goToSpecificPage(
 ): Promise<boolean> {
   let current = (await getCurrentPageNumber(page, log)) ?? 1;
   while (current < targetPage) {
-    if (!(await goToNextPage(page, log))) return false;
+    if ((await goToNextPage(page, log)) !== true) return false;
     current = (await getCurrentPageNumber(page, log)) ?? current + 1;
   }
   return current === targetPage;
