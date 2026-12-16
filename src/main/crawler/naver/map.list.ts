@@ -18,7 +18,8 @@ const SCROLL_CONTAINER = "#_pcmap_list_scroll_container";
 const NAME_SELECTORS = ["span.nuCTT", "span.O_Uah", "span.YwYLL"];
 const CATEGORY_SELECTOR = "span.ulItq, span.YzBgS";
 
-const MAX_SCROLLS = 25;
+// 한 페이지 70곳이면 한 화면씩 40번 가까이 내려야 끝에 닿는다
+const MAX_SCROLLS = 100;
 const SCROLL_SETTLE_MS = 900;
 
 async function hasEmptyResultMarker(frame: Frame | Page): Promise<boolean> {
@@ -213,10 +214,10 @@ export async function clickListItem(
   try {
     if (await tryClick()) return true;
     await scrollToTop(frame);
-    for (let i = 0; i < MAX_SCROLLS; i++) {
+    for (let i = 0, idle = 0; i < MAX_SCROLLS && idle < 2; i++) {
       await page.waitForTimeout(SCROLL_SETTLE_MS);
       if (await tryClick()) return true;
-      if (!(await scrollDown(frame)) && i > 1) break;
+      idle = (await scrollDown(frame)) ? 0 : idle + 1;
     }
     log.warn(`❌ 목록에서 "${name}" 을 찾지 못함`);
     return false;
