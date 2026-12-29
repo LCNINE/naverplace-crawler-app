@@ -15,13 +15,14 @@
 
 ## 화면 구성
 
-로그인 후 상단에 세 개의 탭이 나타납니다.
+로그인 후 상단에 네 개의 메뉴가 나타납니다.
 
-| 탭           | 설명                                              |
-| ------------ | ------------------------------------------------- |
-| **크롤링**   | 검색어/지역 폼 입력 → 시작/중지                   |
-| **활동로그** | 실행 중인 모든 세션 목록과 진행률, 최근 로그 확인 |
-| **환경설정** | Supabase 자격증명, 저장 테이블명 관리             |
+| 메뉴          | 설명                                                                   |
+| ------------- | ---------------------------------------------------------------------- |
+| **자동 수집** | 카테고리를 순서대로 전국씩 돌고, 다 돌면 처음부터 반복 → 시작/멈추기   |
+| **한 동네만** | 고른 카테고리를 동 하나에서만 수집                                     |
+| **기록**      | 카테고리별 마지막 수집 결과와 못 모은 동, 최근 로그                    |
+| **설정**      | 브라우저 창·대표메뉴, 저장소(Supabase)·구글챗 연결, 버전, 로그아웃     |
 
 ## 개발 실행
 
@@ -89,48 +90,7 @@ publish 완료 후, 실행 중인 모든 클라이언트 앱은 5초 ~ 6시간 �
 
 ### 2) 크롤링 결과 저장 테이블
 
-환경설정에서 입력한 테이블이 없을 때 앱이 표시하는 SQL을 그대로 Supabase SQL Editor에 붙여넣어 실행하세요.
-
-```sql
-CREATE TABLE IF NOT EXISTS public.<your_table_name> (
-  id bigserial PRIMARY KEY,
-  shop_name text,
-  place_id text UNIQUE,
-  phone text,
-  address text,
-  business_hours text,
-  links text,
-  district text,
-  dong text,
-  city text,
-  image text,
-  category_main text,
-  category_sub text,
-  main_menu text,
-  tags text,
-  naver_place_url text,
-  naver_search text,
-  updated_at timestamptz DEFAULT now()
-);
-ALTER TABLE public.<your_table_name> ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "<your_table_name>_anon_all" ON public.<your_table_name>
-  FOR ALL TO anon USING (true) WITH CHECK (true);
-```
-
-### 3) (선택) 자동 테이블 생성용 RPC
-
-앱에서 Service Role Key를 입력하면 테이블을 자동 생성할 수 있는데, 이를 위해 Supabase 프로젝트에 아래 RPC를 한 번 정의해 두어야 합니다.
-
-```sql
-CREATE OR REPLACE FUNCTION public.exec_sql(sql text)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$
-BEGIN
-  EXECUTE sql;
-END;
-$$;
-```
-
-> RPC를 정의하지 않은 경우 자동 생성은 실패하고, 앱은 위 CREATE TABLE 스니펫을 안내합니다.
+모든 업종이 `raw_places` 한 테이블에 저장되고 `category` 컬럼으로 구분합니다. 앱은 테이블을 만들지 않습니다. 자세한 구조는 `CLAUDE.md` 를 보세요.
 
 ## 트러블슈팅
 
@@ -156,15 +116,15 @@ chmod +x "NaverPlace Crawler-*.AppImage"
 ./NaverPlace*.AppImage
 ```
 
-libsecret이 설치되지 않은 환경에서는 자격증명이 평문으로 저장됩니다. (앱이 환경설정 페이지에서 경고 표시)
+libsecret이 설치되지 않은 환경에서는 자격증명이 평문으로 저장됩니다.
 
-### "이어하기" 토글이 안 보일 때
+### 이어서 모으기
 
-이전 진행 상황이 검색어/도시/구/동 조합으로 키가 매겨지므로, 폼의 어느 한 값이라도 다르면 새로운 세션으로 인식됩니다. 정확히 동일한 조건으로 다시 입력해야 토글이 나타납니다.
+돌던 중에 앱이 꺼지면 다음에 켤 때 멈춘 동부터 자동으로 이어서 돕니다. 멈추기를 눌렀다면 시작하기를 눌러야 이어집니다.
 
 ## 파일/디렉토리 위치
 
-진행 상황(`progress.json`)·자격증명(`secrets.json`)·세션(`session.json`)은 모두 OS별 userData 디렉토리에 저장됩니다.
+카테고리 목록과 진행 상황(`rotation.json`)·자격증명(`secrets.json`)·세션(`session.json`)은 모두 OS별 userData 디렉토리에 저장됩니다.
 
 | OS      | 경로                                         |
 | ------- | -------------------------------------------- |
@@ -187,14 +147,15 @@ src/
 ├── main/                  Electron main 프로세스
 │   ├── index.ts           앱 진입점 (윈도우/생명주기/IPC 등록)
 │   ├── auth.ts            Supabase Auth 로그인/세션 복원
+│   ├── rotation.ts        카테고리 순환과 진행 위치 저장
 │   ├── secrets.ts         safeStorage 기반 자격증명 암호화 저장
 │   ├── updater.ts         electron-updater 기반 자동 업데이트
 │   ├── ipc/               렌더러 ↔ 메인 IPC 채널
 │   ├── crawler/           Playwright 크롤러 본체 (검색/리스트/상세/추출)
-│   └── storage/           Supabase 클라이언트·스키마·진행상황 repo
+│   └── storage/           Supabase 클라이언트·설정 저장
 ├── preload/index.ts       contextBridge로 화이트리스트된 채널만 노출
 └── renderer/              React UI
     ├── App.tsx            로그인 가드 + 라우터
     ├── components/        공용 컴포넌트 (UpdateBadge 등)
-    └── pages/             로그인·시작·진행상황·활동로그·환경설정
+    └── pages/             로그인·자동 수집·한 동네만·기록·설정
 ```

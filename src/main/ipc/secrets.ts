@@ -10,29 +10,21 @@ import {
 import type { Secrets } from "../types.js";
 
 const SecretsSchema = z.object({
-  url: z.string().url(),
-  anonKey: z.string().min(10),
-  serviceKey: z.string().optional().or(z.literal("")),
-  table: z.string().min(1),
-  // Google Chat webhook URL — 비어있어도 됨
+  url: z.string().url().optional(),
+  anonKey: z.string().min(10).optional(),
   chatWebhookUrl: z
     .string()
     .url()
     .startsWith("https://chat.googleapis.com/")
-    .optional()
-    .or(z.literal("")),
+    .optional(),
 });
 
 export function registerSecretsIpc() {
   ipcMain.handle("secrets:save", async (_e, raw) => {
     const parsed = SecretsSchema.parse(raw);
-    const toSave: Secrets = {
-      url: parsed.url,
-      anonKey: parsed.anonKey,
-      serviceKey: parsed.serviceKey || undefined,
-      table: parsed.table,
-      chatWebhookUrl: parsed.chatWebhookUrl || undefined,
-    };
+    // 넘어온 값만 바꾸고 나머지는 저장된 값을 지킨다
+    const saved = (await loadFullSecrets()) ?? { url: "", anonKey: "" };
+    const toSave: Secrets = { ...saved, ...parsed };
     await saveSecrets(toSave);
     return { ok: true };
   });
@@ -46,9 +38,12 @@ export function registerSecretsIpc() {
     return { ok: true };
   });
 
-  ipcMain.handle("crawler:test-connection", async () => {
-    const secrets = await loadFullSecrets();
-    if (!secrets) return { ok: false, error: "자격증명이 저장되지 않았습니다." };
+  // 넘어온 값이 있으면 저장하기 전에 그 값으로 확인한다
+  ipcMain.handle("crawler:test-connection", async (_e, raw) => {
+    const typed = SecretsSchema.pick({ url: true, anonKey: true }).parse(raw ?? {});
+    const secrets = { url: "", anonKey: "", ...(await loadFullSecrets()), ...typed };
+    if (!secrets.url || !secrets.anonKey)
+      return { ok: false, error: "주소와 키를 모두 넣어 주세요" };
 
     const TIMEOUT_MS = 8000;
     const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
@@ -72,7 +67,6 @@ export function registerSecretsIpc() {
     try {
       const client = createClient(secrets.url, secrets.anonKey);
       // v3: 데이터는 raw_places 에 저장되므로 raw_places 존재 + 권한만 확인한다.
-      // (secrets.table 은 이제 실제 테이블이 아니라 category 라벨이라 조회하면 안 됨)
       const probe = async () =>
         await client.from("raw_places").select("id").limit(1);
       const { error } = await withTimeout(probe(), TIMEOUT_MS);

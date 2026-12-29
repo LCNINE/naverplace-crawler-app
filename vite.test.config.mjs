@@ -5,5 +5,9 @@ export default {
     alias: { electron: fileURLToPath(new URL("./test/electron-stub.mjs", import.meta.url)) },
   },
   ssr: { noExternal: ["electron"] },
-  build: { ssr: "test/crawler.test.ts", outDir: "out-test" },
+  build: {
+    ssr: true,
+    outDir: "out-test",
+    rollupOptions: { input: ["test/crawler.test.ts", "test/rotation.test.ts"] },
+  },
 };

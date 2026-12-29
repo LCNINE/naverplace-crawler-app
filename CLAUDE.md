@@ -60,10 +60,10 @@ SELECT * FROM extract_latest_places('coin_laundry');           -- 원장에서 �
 
 ## category 규칙
 
-- 환경설정 `SUPABASE_TABLE` / task.table 값에서 `_v\d+`를 제거해 category를 만든다.
-  - `coin_laundry_v3` → `coin_laundry`, `coin_laundry` → `coin_laundry` (동일 결과)
+- category 는 자동 수집 목록의 카테고리마다 하나씩 갖는다(`rotation.ts` 의 `RotationItem.category`). 새 카테고리는 화면에 넣은 이름(영어)이 그대로 category 가 되고, 한 번 모으기 시작하면 이름을 못 바꾼다.
+- 처음부터 있는 피부샵·네일샵·속눈썹·반영구는 화면 이름만 한글이고 category 는 `skin_shops`·`nail_shops`·`lash_shops`·`PMU_Brows` 다.
 - 같은 업종은 **항상 같은 값** 사용. 영문 권장. **별도 테이블을 만들 필요 없다**(저장은 `raw_places`).
-- ⚠️ `SUPABASE_TABLE`에 `raw_places`/`canonical` 같은 **시스템 테이블명을 넣지 말 것** — category가 `raw_places`가 되어 업종 구분이 깨진다.
+- `raw_places`/`canonical` 같은 **시스템 테이블명은 이름으로 못 쓴다**(`Rotation.assertName`).
 
 ---
 
@@ -99,7 +99,8 @@ SELECT * FROM extract_latest_places('coin_laundry');           -- 원장에서 �
 - 검색 광고 카드는 클릭당 과금이라 누르지 않는다.
 - IP 차단 시 **점증 백오프** (`IP_BLOCK_BACKOFF_MIN`, 기본 `30,120,240`분) 후 멈추고 구글챗 보고.
 - 이미지/미디어/폰트 요청 차단(`core/browser.ts`) — 속도↑·대역폭↓·차단위험↓.
-- **진행 상태(progress)는 각 PC 로컬 파일**(`userData/progress.json`) — **컴퓨터 간 공유 안 됨**. 재시작 시 화면에서 "이어서 계속하기"를 체크해야 이어간다. 여러 대로 나눌 땐 지역/업종을 분할(겹치면 같은 동 중복 크롤).
+- **자동 순환**(`rotation.ts`): 카테고리를 목록 순서대로 전국(621개 동)씩 돌고, 다 돌면 처음부터 반복한다. 못 모은 동은 그 카테고리 끝에 한 번 더 돈다. 차단이 안 풀리거나 5개 동이 연달아 실패하면 다음 카테고리로 넘어가지 않고 멈춘다.
+- **순환 상태는 각 PC 로컬 파일**(`userData/rotation.json`) — **컴퓨터 간 공유 안 됨**. 돌던 중에 앱이 꺼지면 다음에 켤 때 멈춘 동부터 자동으로 이어 돈다. 멈추기를 눌렀으면 시작하기를 눌러야 이어진다. 위치는 `config/dongs.ts` 의 `DONGS` 번호라 동 목록을 바꾸면 돌던 위치가 어긋난다. 여러 대로 나눌 땐 업종을 분할(겹치면 같은 동 중복 크롤).
 - 알림: Google Chat webhook(`notifier.ts`) — `blocked_backoff`, `structure_broken`, `save_failures`, `empty_dongs`, **`canonical_drift`**(세션 시작 시 야간 reconcile 드리프트 감지, `ipc/crawler.ts`) 등.
 
 ---
@@ -119,7 +120,7 @@ SELECT * FROM extract_latest_places('coin_laundry');           -- 원장에서 �
 - 저장(Bronze): `storage/supabase.raw-repo.ts`(`RawCrawlRepo`, raw append-only insert + run 메타) · `crawler/extractors/raw-repository.ts`(타입). **canonical 채우기는 앱이 아니라 DB 트리거가 담당**.
 - Silver/canonical (전부 DB 객체): `canonical_places` 테이블 · `sync_canonical_on_run_complete()` 트리거 · `reconcile_canonical_places()`(pg_cron) · `extract_latest_places()` 함수 · 업종별 뷰(`coin_canonical` 등) · `canonical_reconcile_log`.
 - 주입: Electron `src/main/ipc/crawler.ts`. (server의 `queue-manager.ts`/`manager.ts`(WORKERS)는 삭제됨)
-- 알림: `notifier.ts` · 진행상태: `storage/progress.repo.ts`
+- 알림: `notifier.ts` · 순환·진행상태: `rotation.ts`
 - DB 작업: Supabase MCP 또는 SQL Editor. 마이그레이션 이력은 Supabase에 기록됨.
 
 > 참고: `src/main/storage/schema.ts`(테이블 자동생성, `exec_sql` RPC 의존)는 v3에서 import 0건인 **죽은 코드**. 테이블은 마이그레이션으로 사전 생성하므로 런타임 DDL 불필요.

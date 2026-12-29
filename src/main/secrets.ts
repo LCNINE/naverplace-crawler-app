@@ -10,8 +10,6 @@ type StoredShape = {
   data: {
     url?: string;
     anonKey?: string;
-    serviceKey?: string;
-    table?: string;
     chatWebhookUrl?: string;
   };
 };
@@ -57,8 +55,6 @@ export async function saveSecrets(s: Secrets): Promise<void> {
     data: {
       url: encrypt(s.url),
       anonKey: encrypt(s.anonKey),
-      serviceKey: s.serviceKey ? encrypt(s.serviceKey) : undefined,
-      table: encrypt(s.table),
       chatWebhookUrl: s.chatWebhookUrl
         ? encrypt(s.chatWebhookUrl)
         : undefined,
@@ -74,8 +70,6 @@ export async function loadSecrets(): Promise<SecretsLoadResponse> {
     return {
       url: "",
       anonKey: "",
-      table: "",
-      hasServiceKey: false,
       hasChatWebhook: false,
       encryptionAvailable,
     };
@@ -84,12 +78,9 @@ export async function loadSecrets(): Promise<SecretsLoadResponse> {
   const decAnon = raw.data.anonKey
     ? decrypt(raw.data.anonKey, raw.encrypted)
     : "";
-  const decTable = raw.data.table ? decrypt(raw.data.table, raw.encrypted) : "";
   return {
     url: decUrl,
     anonKey: decAnon,
-    table: decTable,
-    hasServiceKey: !!raw.data.serviceKey,
     hasChatWebhook: !!raw.data.chatWebhookUrl,
     encryptionAvailable,
   };
@@ -101,10 +92,6 @@ export async function loadFullSecrets(): Promise<Secrets | null> {
   return {
     url: raw.data.url ? decrypt(raw.data.url, raw.encrypted) : "",
     anonKey: raw.data.anonKey ? decrypt(raw.data.anonKey, raw.encrypted) : "",
-    serviceKey: raw.data.serviceKey
-      ? decrypt(raw.data.serviceKey, raw.encrypted)
-      : undefined,
-    table: raw.data.table ? decrypt(raw.data.table, raw.encrypted) : "",
     chatWebhookUrl: raw.data.chatWebhookUrl
       ? decrypt(raw.data.chatWebhookUrl, raw.encrypted)
       : undefined,

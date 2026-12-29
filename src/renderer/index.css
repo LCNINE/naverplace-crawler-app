@@ -3,25 +3,31 @@
 @tailwind utilities;
 
 @layer components {
-  .input {
-    @apply w-full rounded border border-slate-700 bg-slate-900/60 px-3 py-2 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-indigo-400 focus:ring-1 focus:ring-indigo-400;
+  .card {
+    @apply overflow-hidden rounded-3xl bg-white;
   }
-  .btn-primary {
-    @apply inline-flex items-center justify-center rounded bg-indigo-500 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40;
+  .row {
+    @apply flex min-h-[54px] w-full items-center gap-3 px-6 text-left;
   }
-  .btn-secondary {
-    @apply inline-flex items-center justify-center rounded border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40;
+  button.row {
+    @apply transition-colors hover:bg-[#f9fafb];
   }
-  .btn-danger {
-    @apply inline-flex items-center justify-center rounded bg-rose-500 px-4 py-2 text-sm font-medium text-white hover:bg-rose-400 disabled:cursor-not-allowed disabled:opacity-40;
+  .field {
+    @apply mt-2 block h-14 w-full rounded-[14px] border-0 bg-ground px-[18px] text-[17px] text-ink placeholder:text-[#68727f] disabled:text-sub;
   }
-  .btn-ghost {
-    @apply inline-flex items-center justify-center rounded px-3 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40;
+  select.field {
+    border-right: 14px solid transparent;
+  }
+  .cta {
+    @apply h-14 w-full rounded-2xl bg-brand text-[17px] font-semibold text-white transition-colors hover:bg-[#165fc9] disabled:cursor-default disabled:opacity-40;
+  }
+  .cta-stop {
+    @apply bg-[#dfe3e8] text-[#333d4b] hover:bg-[#d3d8de];
   }
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 html,
@@ -31,19 +37,13 @@ body,
 }
 
 body {
+  @apply bg-ground text-[17px] leading-[26px] text-ink;
   font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "Pretendard", "Noto Sans KR",
-    Roboto, sans-serif;
+    "Toss Product Sans", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+    "Segoe UI", "Noto Sans KR", sans-serif;
 }
 
-.scrollbar-thin::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-.scrollbar-thin::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.6);
-}
-.scrollbar-thin::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.6);
-  border-radius: 4px;
+:focus-visible {
+  outline: 2px solid #1b6fe8;
+  outline-offset: -2px;
 }

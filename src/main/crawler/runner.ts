@@ -23,7 +23,7 @@ import type { ScrapedPlaceInfo } from "./extractors/place.js";
 import type { RawCrawlRepo, RunStatus } from "./extractors/raw-repository.js";
 import { isStructureAssertError, StructureAssertError } from "./asserts.js";
 import type { RunRecorder } from "./logging/run-recorder.js";
-import { KOREA_CITIES } from "./config/korea-data.js";
+import { DONGS, type DongPlace } from "./config/dongs.js";
 import { randomUUID } from "node:crypto";
 
 const IP_BLOCK_ERROR = "IP_BLOCK";
@@ -70,9 +70,9 @@ async function detectIpBlock(page: Page): Promise<boolean> {
 // 자동 종료 / 알림 임계치
 const MAX_CONSECUTIVE_SAVE_FAILURES = 10;  // 도달 시 세션 종료 + critical 알림
 const ALERT_EMPTY_DONGS = 10;              // 알림만 (종료 X)
-// 구조 깨짐(StructureAssertError)이 연속으로 누적되면 차단/구조변경 확정에 가까움 →
+// 동이 연속으로 실패하면 차단/구조변경/인터넷 끊김에 가까움 →
 // 이 임계에 도달하면 세션을 멈추고 critical 알림을 보낸다(동영님: 멈추고 보고).
-const ABORT_STRUCTURE_BROKEN = 5;
+const ABORT_FAILED_DONGS = 5;
 // 한 동에서 매장을 이 비율 넘게 못 열면 수집이 빠진 것이므로 completed 로 끝내지 않는다
 const MAX_ITEM_FAILURE_RATIO = 0.3;
 const ITEM_FAILURE_MIN_SAMPLE = 5;
@@ -85,22 +85,25 @@ const DONG_GAP_MS: [number, number] = [10_000, 25_000];
 
 export type CrawlMode = "single" | "all_korea";
 
+/** 전국 순회 위치. 번호는 DONGS 의 순서다. */
 export interface ResumeFrom {
-  cityIndex?: number;
-  districtIndex?: number;
-  dongIndex?: number;
+  /** 다음에 돌 동 */
+  next: number;
+  /** 못 모아서 마지막에 한 번 더 돌 동 */
+  failed: number[];
 }
 
 export interface ProgressEvent {
   city: string;
   district: string;
   dong: string;
-  cityIndex: number;
-  districtIndex: number;
-  dongIndex: number;
+  next: number;
+  failed: number[];
   page: number;
   listIndex: number;
   processed: number;
+  /** 끝난 동까지만 센 저장 건수. 이어할 때는 이 값부터 센다. */
+  settled: number;
 }
 
 export interface CrawlSessionOptions {
@@ -118,8 +121,6 @@ export interface CrawlSessionOptions {
   /** 사용자 정의 추가 카테고리 단어. matchesCategory에 그대로 전달. */
   extraCategoryKeywords?: string[];
   resumeFrom?: ResumeFrom;
-  /** 전국 순회 완주 후 처음부터 자동 재시작 (all_korea 모드 전용) */
-  autoRestart?: boolean;
   /** Playwright persistent context 프로파일 경로 (서버에서 워커별 분리용) */
   userDataDir?: string;
   /** v3 Data Lake 저장 레이어. 정규화 없이 raw 를 append-only 적재. */
@@ -137,6 +138,7 @@ export interface CrawlSessionOptions {
   recorder?: RunRecorder;
   /** 테스트에서 대기 시간을 줄일 때만 넘긴다 */
   pace?: PacerOptions;
+  dongGapMs?: [number, number];
   logger: Logger;
   onProgress: (e: ProgressEvent) => void;
   signal: AbortSignal;
@@ -148,11 +150,7 @@ const isFatalPageError = (msg: string) =>
   msg.includes("Target page, context or browser has been closed") ||
   msg.includes("has been closed");
 
-interface ProcessOneArgs {
-  city: string;
-  district: string;
-  dong: string;
-}
+type ProcessOneArgs = DongPlace;
 
 export class CrawlSession {
   private browser: PlaywrightController;
@@ -168,9 +166,9 @@ export class CrawlSession {
   private currentCity = "";
   private currentDistrict = "";
   private currentDong = "";
-  private currentCityIndex = 0;
-  private currentDistrictIndex = 0;
-  private currentDongIndex = 0;
+  private next = 0;
+  private failed: number[] = [];
+  private settled = 0;
   private currentPage = 1;
   private currentListIndex = 0;
   private stopped = false;
@@ -181,7 +179,7 @@ export class CrawlSession {
   private consecutiveSaveFailures = 0;
   private consecutiveItemFailures = 0;
   private consecutiveEmptyDongs = 0;
-  private consecutiveStructureBroken = 0;
+  private consecutiveFailedDongs = 0;
 
   // "이미 알림 발송함" 플래그 — 한번 true 되면 세션 종료까지 sticky.
   // 자연 분포(시골/변두리 동) 에서도 임계 누적이 잦아 false positive 가 빈번하므로
@@ -210,12 +208,12 @@ export class CrawlSession {
       city: this.currentCity,
       district: this.currentDistrict,
       dong: this.currentDong,
-      cityIndex: this.currentCityIndex,
-      districtIndex: this.currentDistrictIndex,
-      dongIndex: this.currentDongIndex,
+      next: this.next,
+      failed: [...this.failed],
       page: this.currentPage,
       listIndex: this.currentListIndex,
       processed: this.processed,
+      settled: this.settled,
     };
   }
 
@@ -339,17 +337,7 @@ export class CrawlSession {
   }
 
   private emitProgress() {
-    this.opts.onProgress({
-      city: this.currentCity,
-      district: this.currentDistrict,
-      dong: this.currentDong,
-      cityIndex: this.currentCityIndex,
-      districtIndex: this.currentDistrictIndex,
-      dongIndex: this.currentDongIndex,
-      page: this.currentPage,
-      listIndex: this.currentListIndex,
-      processed: this.processed,
-    });
+    this.opts.onProgress(this.getState());
   }
 
   async start(): Promise<void> {
@@ -384,194 +372,151 @@ export class CrawlSession {
   }
 
   private async runAllKorea(): Promise<void> {
-    const { logger, keyword } = this.opts;
-    const cities = Object.keys(KOREA_CITIES);
-    let startCi = this.opts.resumeFrom?.cityIndex ?? 0;
-    let startDi = this.opts.resumeFrom?.districtIndex ?? 0;
-    let startDoi = this.opts.resumeFrom?.dongIndex ?? 0;
-    let roundCount = 0;
+    const { logger, resumeFrom } = this.opts;
+    this.next = resumeFrom?.next ?? 0;
+    this.failed = [...(resumeFrom?.failed ?? [])];
+    logger.info(`🌐 전국 순회 시작 (${this.next + 1}/${DONGS.length}번째 동부터)`);
 
-    while (!this.stopped) {
-      roundCount += 1;
-      if (roundCount > 1) {
-        logger.info(`🔁 전국 자동 재시작 (${roundCount}회차)`);
-        await notifyChat({
-          category: "session_restarted",
-          severity: "info",
-          title: `🔁 전국 순회 자동 재시작 (${roundCount}회차)`,
-          context: {
-            "검색어": this.opts.keyword,
-            "세션 ID": this.opts.sessionId,
-          },
-        }).catch(() => undefined);
-        // 재시작 시에는 카운터/알림 플래그 리셋
-        this.consecutiveEmptyDongs = 0;
-        this.consecutiveStructureBroken = 0;
-        this.consecutiveSaveFailures = 0;
-        this.alertedEmptyDongs = false;
-        this.savedPlaceIds.clear();
-      }
+    while (this.next < DONGS.length && !this.stopped) {
+      const index = this.next;
+      const ok = await this.crawlDong(DONGS[index], true);
+      if (this.stopped) return;
 
-      logger.info(
-        `🌐 전국 자동 순회 시작 (도시 ${cities.length}개, 시작: ${cities[startCi] ?? cities[0]})`
+      if (!ok) this.failed.push(index);
+      this.next = index + 1;
+      this.emitProgress();
+      await this.restBetweenDongs(DONGS[index]);
+    }
+
+    if (this.failed.length > 0 && !this.stopped)
+      logger.info(`🔁 못 모은 동 ${this.failed.length}개를 한 번 더 돕니다`);
+
+    for (const index of [...this.failed]) {
+      if (this.stopped) return;
+
+      const ok = await this.crawlDong(DONGS[index], false);
+      if (this.stopped) return;
+
+      if (ok) this.failed = this.failed.filter((i) => i !== index);
+      this.emitProgress();
+      await this.restBetweenDongs(DONGS[index]);
+    }
+
+    if (!this.stopped) logger.info(`🎉 전국 순회 완료 (못 모은 동 ${this.failed.length}개)`);
+  }
+
+  private async restBetweenDongs({ city, district, dong }: DongPlace): Promise<void> {
+    // 메모리 누수 회수: 동 단위로 Chromium 프로세스 통째 재시작
+    try {
+      await this.recycleBrowser(`완료: ${city} ${district} ${dong}`);
+    } catch (e) {
+      this.opts.logger.error(
+        { error: e instanceof Error ? e.message : String(e) },
+        "browser recycle 실패"
       );
+    }
+    await sleepUntilAborted(randMs(...(this.opts.dongGapMs ?? DONG_GAP_MS)), this.opts.signal);
+  }
 
-      for (let ci = startCi; ci < cities.length && !this.stopped; ci++) {
-        const city = cities[ci] as keyof typeof KOREA_CITIES;
-        const districts = Object.keys(KOREA_CITIES[city]);
-        this.currentCity = city;
-        this.currentCityIndex = ci;
+  /**
+   * 동 하나를 돈다. 못 모았으면 false. 차단이 안 풀리거나 abortOnStreak 일 때 연속으로 실패하면 던진다.
+   * 재시도 때는 원래 안 되던 동만 모여 있어 연속 실패로 멈추지 않는다.
+   */
+  private async crawlDong(place: DongPlace, abortOnStreak: boolean): Promise<boolean> {
+    const { logger, keyword } = this.opts;
+    const { city, district, dong } = place;
+    this.currentCity = city;
+    this.currentDistrict = district;
+    this.currentDong = dong;
 
-        for (
-          let di = ci === startCi ? startDi : 0;
-          di < districts.length && !this.stopped;
-          di++
-        ) {
-          const district = districts[di];
-          const dongs = (
-            KOREA_CITIES[city] as Record<string, string[]>
-          )[district];
-          this.currentDistrict = district;
-          this.currentDistrictIndex = di;
+    let ipBlockRetry = 0;
+    while (!this.stopped) {
+      try {
+        // 중단된 run 은 canonical 에서 빠지므로, 이어하기도 그 동을 처음부터 다시 돈다
+        await this.processOne(place);
+        this.consecutiveFailedDongs = 0;
+        this.settled = this.processed;
+        return true;
+      } catch (err) {
+        this.processed = this.settled;
+        if (this.stopped) return false;
 
-          for (
-            let doi =
-              ci === startCi && di === startDi ? startDoi : 0;
-            doi < dongs.length && !this.stopped;
-            doi++
-          ) {
-            const dong = dongs[doi];
-            this.currentDong = dong;
-            this.currentDongIndex = doi;
+        const msg = err instanceof Error ? err.message : String(err);
 
-            let ipBlockRetry = 0;
-            while (!this.stopped) {
-              try {
-                // 중단된 run 은 canonical 에서 빠지므로, 이어하기도 그 동을 처음부터 다시 돈다
-                await this.processOne({ city, district, dong });
-                // 정상 처리(빈 동 확인 포함) → 구조 깨짐 카운터 리셋
-                this.consecutiveStructureBroken = 0;
-                break;
-              } catch (err) {
-                const msg = err instanceof Error ? err.message : String(err);
-
-                if (msg.startsWith("CRAWL_ABORT:")) {
-                  logger.fatal(`🛑 ${msg}`);
-                  throw err;
-                }
-
-                if (msg.startsWith(`${IP_BLOCK_ERROR}:`)) {
-                  ipBlockRetry++;
-                  const waitMs = ipBlockBackoffMs(ipBlockRetry);
-                  if (ipBlockRetry > IP_BLOCK_MAX_RETRIES) {
-                    // 동영님 방향: 다음 동으로 슬쩍 넘어가지 않고 멈추고 보고한다.
-                    await notifyChat({
-                      category: "blocked_backoff",
-                      severity: "critical",
-                      title: `IP 차단 ${IP_BLOCK_MAX_RETRIES}회 백오프 실패 — 세션 자동 종료`,
-                      context: {
-                        "검색어": keyword,
-                        "최근 위치": `${city} ${district} ${dong}`,
-                        "세션 ID": this.opts.sessionId,
-                        "권장 조치":
-                          "IP 변경 / 동시 슬롯 축소(MAX_SLOTS↓) / 잠시 후 재개 권장.",
-                      },
-                    }).catch(() => undefined);
-                    throw new Error(
-                      `CRAWL_ABORT: IP 차단 백오프 ${IP_BLOCK_MAX_RETRIES}회 초과 — 세션 종료 (${city} ${district} ${dong})`
-                    );
-                  }
-                  logger.warn(
-                    `🚫 IP 차단 감지 — ${Math.round(waitMs / 60000)}분 대기 후 재시도 (${ipBlockRetry}/${IP_BLOCK_MAX_RETRIES})`
-                  );
-                  await notifyChat({
-                    category: "blocked_backoff",
-                    severity: "warning",
-                    title: `IP 차단 백오프 진입 (${ipBlockRetry}/${IP_BLOCK_MAX_RETRIES}) — ${Math.round(waitMs / 60000)}분 대기`,
-                    context: {
-                      "검색어": keyword,
-                      "최근 위치": `${city} ${district} ${dong}`,
-                      "세션 ID": this.opts.sessionId,
-                    },
-                  }).catch(() => undefined);
-                  // 쉬는 동안은 브라우저를 닫아 요청이 나가지 않게 한다
-                  await this.browser.close().catch(() => undefined);
-                  await sleepUntilAborted(waitMs, this.opts.signal);
-                  if (this.stopped) break;
-                  await this.recycleBrowser("차단 대기 종료");
-                  continue;
-                }
-
-                if (isStructureAssertError(err)) {
-                  this.consecutiveStructureBroken += 1;
-                  logger.error(
-                    { error: msg },
-                    `🧱 구조 깨짐 의심 (연속 ${this.consecutiveStructureBroken}/${ABORT_STRUCTURE_BROKEN}): ${city} ${district} ${dong}`
-                  );
-                  if (this.consecutiveStructureBroken >= ABORT_STRUCTURE_BROKEN) {
-                    await notifyChat({
-                      category: "structure_broken",
-                      severity: "critical",
-                      title: `구조 깨짐 ${this.consecutiveStructureBroken}회 연속 — 세션 자동 종료`,
-                      context: {
-                        "검색어": keyword,
-                        "최근 위치": `${city} ${district} ${dong}`,
-                        "세션 ID": this.opts.sessionId,
-                        "권장 조치":
-                          "list/detail 셀렉터 또는 search iframe 구조 변경, 혹은 IP 차단 확인. run dump 로그 참고.",
-                      },
-                    }).catch(() => undefined);
-                    throw new Error(
-                      `CRAWL_ABORT: 구조 깨짐 ${this.consecutiveStructureBroken}회 연속 — 세션 종료 (${city} ${district} ${dong})`
-                    );
-                  }
-                  break; // 다음 동으로
-                }
-
-                logger.error(
-                  { error: msg },
-                  `❌ ${city} ${district} ${dong} 처리 실패`
-                );
-                if (isFatalPageError(msg)) {
-                  await this.recycleBrowser("fatal error in dong loop").catch(
-                    () => {}
-                  );
-                }
-                break;
-              }
-            }
-
-            if (this.stopped || this.opts.signal.aborted) break;
-
-            // 메모리 누수 회수: 동 단위로 Chromium 프로세스 통째 재시작
-            try {
-              await this.recycleBrowser(`완료: ${city} ${district} ${dong}`);
-            } catch (e) {
-              logger.error(
-                { error: e instanceof Error ? e.message : String(e) },
-                "browser recycle 실패"
-              );
-            }
-            await sleepUntilAborted(randMs(...DONG_GAP_MS), this.opts.signal);
-          }
+        if (msg.startsWith("CRAWL_ABORT:")) {
+          logger.fatal(`🛑 ${msg}`);
+          throw err;
         }
+
+        if (msg.startsWith(`${IP_BLOCK_ERROR}:`)) {
+          ipBlockRetry++;
+          const waitMs = ipBlockBackoffMs(ipBlockRetry);
+          if (ipBlockRetry > IP_BLOCK_MAX_RETRIES) {
+            // 동영님 방향: 다음 동으로 슬쩍 넘어가지 않고 멈추고 보고한다.
+            await notifyChat({
+              category: "blocked_backoff",
+              severity: "critical",
+              title: `IP 차단 ${IP_BLOCK_MAX_RETRIES}회 백오프 실패 — 세션 자동 종료`,
+              context: {
+                "검색어": keyword,
+                "최근 위치": `${city} ${district} ${dong}`,
+                "세션 ID": this.opts.sessionId,
+                "권장 조치":
+                  "IP 변경 / 동시 슬롯 축소(MAX_SLOTS↓) / 잠시 후 재개 권장.",
+              },
+            }).catch(() => undefined);
+            throw new Error(
+              `CRAWL_ABORT: IP 차단 백오프 ${IP_BLOCK_MAX_RETRIES}회 초과 — 세션 종료 (${city} ${district} ${dong})`
+            );
+          }
+          logger.warn(
+            `🚫 IP 차단 감지 — ${Math.round(waitMs / 60000)}분 대기 후 재시도 (${ipBlockRetry}/${IP_BLOCK_MAX_RETRIES})`
+          );
+          await notifyChat({
+            category: "blocked_backoff",
+            severity: "warning",
+            title: `IP 차단 백오프 진입 (${ipBlockRetry}/${IP_BLOCK_MAX_RETRIES}) — ${Math.round(waitMs / 60000)}분 대기`,
+            context: {
+              "검색어": keyword,
+              "최근 위치": `${city} ${district} ${dong}`,
+              "세션 ID": this.opts.sessionId,
+            },
+          }).catch(() => undefined);
+          // 쉬는 동안은 브라우저를 닫아 요청이 나가지 않게 한다
+          await this.browser.close().catch(() => undefined);
+          await sleepUntilAborted(waitMs, this.opts.signal);
+          if (this.stopped) return false;
+          await this.recycleBrowser("차단 대기 종료");
+          continue;
+        }
+
+        this.consecutiveFailedDongs += 1;
+        logger.error(
+          { error: msg },
+          `❌ ${city} ${district} ${dong} 처리 실패 (연속 ${this.consecutiveFailedDongs}/${ABORT_FAILED_DONGS})`
+        );
+        if (abortOnStreak && this.consecutiveFailedDongs >= ABORT_FAILED_DONGS) {
+          await notifyChat({
+            category: "structure_broken",
+            severity: "critical",
+            title: `${this.consecutiveFailedDongs}개 동 연속 실패 — 세션 자동 종료`,
+            context: {
+              "검색어": keyword,
+              "최근 위치": `${city} ${district} ${dong}`,
+              "마지막 오류": msg,
+              "세션 ID": this.opts.sessionId,
+              "권장 조치":
+                "인터넷 연결, IP 차단, list/detail 셀렉터 또는 search iframe 구조 변경 확인. run dump 로그 참고.",
+            },
+          }).catch(() => undefined);
+          throw new Error(
+            `CRAWL_ABORT: ${this.consecutiveFailedDongs}개 동 연속 실패 — 세션 종료 (${city} ${district} ${dong}): ${msg}`
+          );
+        }
+        return false;
       }
-
-      if (this.stopped) break;
-
-      logger.info(`🎉 전국 자동 순회 완료 (${roundCount}회차)`);
-
-      if (!this.opts.autoRestart) break;
-
-      // 다음 회차는 처음부터
-      startCi = 0;
-      startDi = 0;
-      startDoi = 0;
     }
-
-    if (!this.stopped) {
-      logger.info("✅ 전국 순회 모든 회차 완료");
-    }
+    return false;
   }
 
   /**

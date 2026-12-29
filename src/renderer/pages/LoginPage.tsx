@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ErrorText, TextField } from "../components/ui";
 
 const REMEMBER_KEY = "crawler-app:rememberedEmail";
 
@@ -60,73 +61,40 @@ export default function LoginPage({ onSignedIn }: Props) {
   };
 
   return (
-    <div className="flex h-full items-center justify-center px-6">
-      <form
-        onSubmit={onSubmit}
-        className="w-full max-w-sm space-y-5 rounded-xl border border-slate-800 bg-slate-900/50 p-6 shadow-xl"
-      >
-        <div>
-          <h2 className="text-lg font-semibold text-slate-100">
-            🔐 로그인
-          </h2>
-          <p className="mt-1 text-xs text-slate-400">
-            NaverPlace Crawler를 사용하려면 로그인이 필요합니다.
-          </p>
-        </div>
-
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium text-slate-400">
-            이메일
-          </span>
-          <input
-            className="input"
-            type="email"
-            autoComplete="email"
-            autoFocus
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            disabled={busy}
-          />
-        </label>
-
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium text-slate-400">
-            비밀번호
-          </span>
-          <input
-            className="input"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            disabled={busy}
-          />
-        </label>
-
-        <label className="flex items-center gap-2 text-xs text-slate-300">
+    <div className="flex h-full items-center justify-center px-5">
+      <form onSubmit={onSubmit} className="card flex w-full max-w-[440px] flex-col gap-6 p-6">
+        <h1 className="text-[26px] font-bold leading-9">로그인해 주세요</h1>
+        <TextField
+          label="이메일"
+          type="email"
+          autoComplete="email"
+          autoFocus
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          disabled={busy}
+        />
+        <TextField
+          label="비밀번호"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          disabled={busy}
+        />
+        <label className="flex items-center gap-2 text-[15px] text-sub">
           <input
             type="checkbox"
+            className="h-[18px] w-[18px] accent-brand"
             checked={remember}
             onChange={(e) => setRemember(e.target.checked)}
             disabled={busy}
           />
-          아이디 기억하기
+          이메일 기억하기
         </label>
-
-        <button
-          type="submit"
-          className="btn-primary w-full"
-          disabled={busy || !email || !password}
-        >
-          {busy ? "로그인 중..." : "로그인"}
+        <ErrorText>{error}</ErrorText>
+        <button type="submit" className="cta" disabled={busy || !email || !password}>
+          {busy ? "로그인하고 있어요" : "로그인"}
         </button>
-
-        {error && (
-          <p className="rounded bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-            ✗ {error}
-          </p>
-        )}
       </form>
     </div>
   );

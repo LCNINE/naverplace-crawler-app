@@ -3,7 +3,6 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerIpc, stopAllSessions } from "./ipc/index.js";
 import { setLogTarget } from "./logger.js";
-import { getProgressRepo } from "./storage/progress.repo.js";
 import { initAutoUpdater } from "./updater.js";
 
 // __dirname polyfill for ESM
@@ -29,7 +28,7 @@ function createWindow() {
     height: 820,
     minWidth: 980,
     minHeight: 640,
-    backgroundColor: "#0b1220",
+    backgroundColor: "#f2f4f6",
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
@@ -86,11 +85,6 @@ app.on("before-quit", async (event) => {
   quitting = true;
   try {
     await stopAllSessions();
-  } catch {
-    /* ignore */
-  }
-  try {
-    getProgressRepo().flushSync();
   } catch {
     /* ignore */
   }
